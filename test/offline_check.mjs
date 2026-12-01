@@ -81,6 +81,7 @@ try {
   const text = await runPage(devtools, port);
   console.log(text || '(offline test did not finish)');
   const synced = posts.some((body) => body.memo === 'latte');
+  const lines = text.split('\n');
   const ok = text.includes('ready')
     && text.includes('shell ada')
     && text.includes('idb isolated')
@@ -88,6 +89,8 @@ try {
     && text.includes('queued')
     && text.includes('synced')
     && text.includes('shell cleared')
+    && lines.includes('restart offline')
+    && lines.includes('restart clear')
     && synced;
   if (!synced) console.error('server posts:', JSON.stringify(posts));
   process.exitCode = ok ? 0 : 1;
@@ -259,12 +262,46 @@ async function runPage(devtoolsPort, pagePort) {
     await sleep(200);
   }
   const synced = await evaluate(`(async () => {
+    const { createShell } = await import('/storeys/offline/shell.js');
     const waiting = (await window.__storeys.queue()).length;
     const line = 'synced ' + waiting + ' online=' + window.__storeys.online();
+    const meta = await caches.open('storeys-shell-meta');
+    const persistedHit = await meta.match('https://storeys.local/active-identity');
+    const persistedId = persistedHit ? await persistedHit.text() : '';
+    let fetches = 0;
+    const restarted = createShell({
+      caches,
+      fetchImpl: async () => {
+        fetches += 1;
+        throw new Error('offline');
+      },
+    });
+    await restarted.start();
+    const page = new URL('/example/offline.html', location.href).href;
+    let restartOffline = 'restart offline failed';
+    try {
+      const hit = await restarted.handleFetch(new Request(page));
+      if (persistedId === 'ada' && restarted.current() === 'ada' && hit.ok && fetches === 0) {
+        restartOffline = 'restart offline';
+      } else {
+        restartOffline = 'restart offline failed ' + persistedId + ' ' + restarted.current() + ' ' + fetches + ' ' + hit.status;
+      }
+    } catch (err) {
+      restartOffline = 'restart offline failed ' + err.message;
+    }
     await window.__storeys.clear();
     const names = await caches.keys();
     const cleared = names.includes('storeys-shell-v1:ada') ? 'still-ada' : 'shell cleared';
-    document.getElementById('selftest').textContent += '\\n' + line + '\\n' + cleared;
+    const after = createShell({
+      caches,
+      fetchImpl: async () => new Response('cleared-network', { status: 200 }),
+    });
+    await after.start();
+    const afterBody = await (await after.handleFetch(new Request(page))).text();
+    const restartClear = after.current() === '' && afterBody === 'cleared-network'
+      ? 'restart clear'
+      : 'restart clear failed ' + after.current() + ' ' + afterBody.slice(0, 40);
+    document.getElementById('selftest').textContent += '\\n' + line + '\\n' + restartOffline + '\\n' + cleared + '\\n' + restartClear;
     return document.getElementById('selftest').textContent;
   })()`);
   if (logs.length) console.log(logs.join('\n'));

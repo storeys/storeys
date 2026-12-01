@@ -2,41 +2,38 @@
 // Imported by the script you register (example/sw.js). Do not import this
 // from a page: the listeners bind to the service worker global.
 //
-// GET requests for .html, .js, .mjs, and .css are cache-first, then network.
-// Everything else, including API calls, is left to the page so OfflineData
-// can queue writes and serve IndexedDB.
+// The active identity is stored in the Cache API and restored before a fetch
+// is answered, including after the browser kills and restarts this worker.
+// GET requests for .html, .js, .mjs, and .css are cache-first for that
+// identity, then network. API calls are left to the page.
 
-const CACHE = 'storeys-shell-v1';
-let activeIdentity = '';
+import { createShell } from './shell.js';
+
+const shell = createShell({
+  caches: self.caches,
+  fetchImpl: (request) => fetch(request),
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(Promise.all([self.clients.claim(), shell.start()]));
 });
 
 self.addEventListener('message', (event) => {
   const data = event.data || {};
   if (data.type === 'precache') {
-    if (!data.identity) {
-      event.source?.postMessage({ type: 'precache-done', error: 'missing identity' });
-      return;
-    }
-    activeIdentity = String(data.identity);
-    const urls = Array.isArray(data.urls) ? data.urls : [];
-    event.waitUntil(_precache(urls, activeIdentity, event.source));
+    event.waitUntil(_precache(data, event.source));
     return;
   }
   if (data.type === 'identity') {
-    activeIdentity = data.identity ? String(data.identity) : '';
-    event.source?.postMessage({ type: 'identity-done', identity: activeIdentity });
+    event.waitUntil(_identify(data.identity, event.source));
     return;
   }
   if (data.type === 'clear') {
-    const identity = String(data.identity || '');
-    event.waitUntil(_clear(identity, event.source));
+    event.waitUntil(_clear(data.identity, event.source));
   }
 });
 
@@ -45,33 +42,33 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
   if (!_isShell(url.pathname)) return;
-  event.respondWith(_cacheFirst(event.request));
+  event.respondWith(shell.handleFetch(event.request));
 });
 
-async function _precache(urls, identity, source) {
-  const cache = await caches.open(_cacheName(identity));
+async function _precache(data, source) {
+  if (!data.identity) {
+    source?.postMessage({ type: 'precache-done', error: 'missing identity' });
+    return;
+  }
+  await shell.setIdentity(data.identity);
+  const urls = Array.isArray(data.urls) ? data.urls : [];
+  const cache = await self.caches.open(shell.cacheName());
   if (urls.length) await cache.addAll(urls);
-  source?.postMessage({ type: 'precache-done', count: urls.length, identity });
+  source?.postMessage({ type: 'precache-done', count: urls.length, identity: shell.current() });
+}
+
+async function _identify(identity, source) {
+  try {
+    const current = await shell.setIdentity(identity);
+    source?.postMessage({ type: 'identity-done', identity: current });
+  } catch (err) {
+    source?.postMessage({ type: 'identity-done', error: err.message });
+  }
 }
 
 async function _clear(identity, source) {
-  if (identity) await caches.delete(_cacheName(identity));
-  if (activeIdentity === identity) activeIdentity = '';
-  source?.postMessage({ type: 'clear-done', identity });
-}
-
-async function _cacheFirst(request) {
-  if (!activeIdentity) return fetch(request);
-  const cache = await caches.open(_cacheName(activeIdentity));
-  const hit = await cache.match(request);
-  if (hit) return hit;
-  const response = await fetch(request);
-  if (response.ok) await cache.put(request, response.clone());
-  return response;
-}
-
-function _cacheName(identity) {
-  return `${CACHE}:${identity}`;
+  const current = await shell.clear(String(identity || ''));
+  source?.postMessage({ type: 'clear-done', identity: current });
 }
 
 function _isShell(pathname) {
