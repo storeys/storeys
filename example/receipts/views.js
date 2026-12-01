@@ -27,5 +27,18 @@ class ReceiptDetail extends TemplateView {
   }
 }
 
+class ReceiptNote extends TemplateView {
+  templateName = 'receipts/note.html';
+  target = '#note';
+
+  async getContextData(request, { pk }, ctx) {
+    const receipts = await ctx.data.get('/api/receipts/');
+    const receipt = receipts.find((row) => row.id === pk);
+    if (!receipt) throw new Http404();
+    return { receipt };
+  }
+}
+
 export const list = ReceiptList.asView();
 export const detail = ReceiptDetail.asView();
+export const note = ReceiptNote.asView();

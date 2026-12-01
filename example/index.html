@@ -66,6 +66,11 @@
       document.querySelector('#main a[href="/receipts/1/"]').click();
       await waitFor(() => location.pathname === '/receipts/1/' && document.querySelector('#main h1'));
       report(`detail ${location.pathname} h1=${document.querySelector('#main h1')?.textContent}`);
+      document.querySelector('#main a[href="#note/1/"]').click();
+      await waitFor(() => location.hash === '#note/1/' && document.querySelector('#note')?.textContent?.includes('Coffee'));
+      report(`hash ${location.hash} note=${document.querySelector('#note').textContent.trim()}`);
+      history.back();
+      await waitFor(() => location.pathname === '/receipts/1/' && location.hash === '');
       history.back();
       await waitFor(() => location.pathname === '/receipts/' && document.querySelectorAll('#main li').length === 2);
       report(`back ${location.pathname} items=${document.querySelectorAll('#main li').length}`);

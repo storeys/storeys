@@ -3,9 +3,10 @@
 // is whoever the project says the user is, and the server still has to enforce it.
 
 export class HttpRequest {
-  constructor({ method = 'GET', path = '/', query = '', body = null, headers = {} } = {}) {
+  constructor({ method = 'GET', path = '/', query = '', hash = '', body = null, headers = {} } = {}) {
     this.method = method.toUpperCase();
     this.path = path;
+    this.hash = String(hash || '').replace(/^#/, '');
     this.GET = new URLSearchParams(query);
     this.POST = _asParams(body);
     this.headers = new Headers(headers);

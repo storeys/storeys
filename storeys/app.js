@@ -38,6 +38,11 @@ export class Storeys {
     return this.handler.resolver.reverse(name, kwargs);
   }
 
+  reverseHash(name, kwargs) {
+    const path = this.handler.hashResolver.reverse(name, kwargs);
+    return `#${path.replace(/^\//, '')}`;
+  }
+
   render(name, context) {
     return this.engine.render(name, context);
   }

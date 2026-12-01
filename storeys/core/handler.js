@@ -18,10 +18,12 @@ export class Handler {
       csrfHeader: this.settings.CSRF_HEADER,
     });
     this.resolver = new Resolver(this.settings.ROOT_URLCONF || []);
+    this.hashResolver = new Resolver(this.settings.ROOT_HASHCONF || []);
     this.ctx = {
       settings: this.settings,
       engine: this.engine,
       resolver: this.resolver,
+      hashResolver: this.hashResolver,
       data: this.data,
       csrfToken: () => this.csrfToken(),
     };
@@ -30,11 +32,19 @@ export class Handler {
       (next, factory) => factory(next, this.ctx),
       (request) => this._view(request),
     );
+    this.fragmentChain = [...middleware].reverse().reduce(
+      (next, factory) => factory(next, this.ctx),
+      (request) => this._fragmentView(request),
+    );
   }
 
   async start() {
     await this.resolver.load();
-    if (this.engine) this.engine.useResolver(this.resolver);
+    await this.hashResolver.load();
+    if (this.engine) {
+      this.engine.useResolver(this.resolver);
+      this.engine.useHashResolver(this.hashResolver);
+    }
     return this;
   }
 
@@ -58,6 +68,28 @@ export class Handler {
     }
   }
 
+  /**
+   * Resolve `request.hash` against ROOT_HASHCONF. An unknown or empty hash
+   * returns null so the browser can keep it as an in-page anchor. A matched
+   * fragment view runs the same middleware as a page view. APPEND_SLASH does
+   * not apply: a hash is not a path.
+   */
+  async handleHash(request) {
+    if (!this.hashResolver.compiled) await this.start();
+    try {
+      const response = await this.fragmentChain(request);
+      if (response == null) return null;
+      if (!(response instanceof HttpResponse)) {
+        throw new Error('A view must return an HttpResponse');
+      }
+      return response;
+    } catch (err) {
+      if (err instanceof Http404) return this._fail(request, 404, 'Not found', false);
+      if (err instanceof PermissionDenied) return this._fail(request, 403, 'Forbidden', false);
+      throw err;
+    }
+  }
+
   async _view(request) {
     const match = await this.resolver.resolve(request.path);
     request.resolverMatch = match;
@@ -65,6 +97,24 @@ export class Handler {
     if (typeof view === 'function') return view(request, match.kwargs, this.ctx);
     if (view && typeof view.dispatch === 'function') return view.dispatch(request, match.kwargs, this.ctx);
     throw new Error('URL pattern matched a view that is not callable and has no dispatch()');
+  }
+
+  async _fragmentView(request) {
+    const hash = String(request.hash || '').replace(/^#/, '');
+    if (!hash) return null;
+    let match;
+    try {
+      match = this.hashResolver.match(hash);
+    } catch (err) {
+      if (err instanceof Resolver404) return null;
+      throw err;
+    }
+    request.resolverMatch = match;
+    request.fragment = true;
+    const view = match.view;
+    if (typeof view === 'function') return view(request, match.kwargs, this.ctx);
+    if (view && typeof view.dispatch === 'function') return view.dispatch(request, match.kwargs, this.ctx);
+    throw new Error('Hash pattern matched a view that is not callable and has no dispatch()');
   }
 
   async _appendSlash(request) {

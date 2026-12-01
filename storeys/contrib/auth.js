@@ -45,5 +45,7 @@ export function readCsrfCookie(name = 'csrftoken', cookieSource = globalThis.doc
 
 function _nextUrl(request) {
   const query = request.GET?.toString?.() || '';
-  return query ? `${request.path}?${query}` : request.path;
+  const path = query ? `${request.path}?${query}` : request.path;
+  if (!request.hash) return path;
+  return `${path}#${String(request.hash).replace(/^#/, '')}`;
 }

@@ -14,6 +14,7 @@ export function configure(settings = {}) {
 export const DEFAULTS = {
   INSTALLED_APPS: [],
   ROOT_URLCONF: [],
+  ROOT_HASHCONF: [],
   MIDDLEWARE: [],
   APPEND_SLASH: true,
   LOGIN_URL: '/accounts/login/',

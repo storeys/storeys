@@ -53,6 +53,12 @@ export class Resolver {
 
   async resolve(fullPath) {
     await this.load();
+    return this.match(fullPath);
+  }
+
+  /** Synchronous match. `load()` must already have finished. Hash clicks use this. */
+  match(fullPath) {
+    if (!this.compiled) throw new Error('call await resolver.load() before match()');
     const found = _match(this.compiled, _normalizePath(fullPath));
     if (!found) throw new Resolver404(`No URL pattern matches "${fullPath}"`);
     return found;

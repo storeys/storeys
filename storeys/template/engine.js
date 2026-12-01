@@ -31,6 +31,7 @@ export class TemplateEngine {
     this.staticUrl = staticUrl;
     this.csrfToken = csrfToken;
     this.resolver = null;
+    this.hashResolver = null;
     this.loader = loader || new AppDirsLoader({ apps, appRoot, readSource, compiled });
     this.env = new nunjucks.Environment(new _NunjucksLoader(this.loader, { cache }), {
       autoescape,
@@ -41,6 +42,11 @@ export class TemplateEngine {
 
   useResolver(resolver) {
     this.resolver = resolver;
+    return this;
+  }
+
+  useHashResolver(resolver) {
+    this.hashResolver = resolver;
     return this;
   }
 
@@ -98,6 +104,7 @@ function _installGlobals(env, engine) {
   env.addGlobal('True', true);
   env.addGlobal('False', false);
   env.addGlobal('url', (name, kwargs) => _url(engine, name, kwargs));
+  env.addGlobal('hashurl', (name, kwargs) => _hashUrl(engine, name, kwargs));
   env.addGlobal('static', (path) => _static(engine, path));
   env.addGlobal('csrf_input', () => _csrfInput(engine));
   env.addTest('none', (value) => value === null);
@@ -108,6 +115,14 @@ function _url(engine, name, kwargs) {
     throw new Error('url() needs a resolver. Call handler.start() or engine.useResolver() first.');
   }
   return engine.resolver.reverse(name, _keywordArgs(kwargs));
+}
+
+function _hashUrl(engine, name, kwargs) {
+  if (!engine.hashResolver) {
+    throw new Error('hashurl() needs ROOT_HASHCONF. Call handler.start() or engine.useHashResolver() first.');
+  }
+  const path = engine.hashResolver.reverse(name, _keywordArgs(kwargs));
+  return `#${path.replace(/^\//, '')}`;
 }
 
 function _keywordArgs(kwargs) {

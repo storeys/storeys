@@ -19,12 +19,12 @@ storeys/
   core/handler.js          middleware, then the view
   views/generic.js         View, TemplateView, RedirectView
   contrib/auth.js          loginRequired, sessionUser, the CSRF cookie reader
-  template/engine.js       Jinja2 syntax on nunjucks, with url/static/csrf_input
+  template/engine.js       Jinja2 syntax on nunjucks, with url/hashurl/static/csrf_input
   template/loader.js       per-app template directories
   template/precompile.js   Node-only helper for a strict CSP
   data/client.js           DataClient (fetch) and MemoryData (reads only)
-  browser.js               clicks, forms, history, view transitions
-example/                   a receipts app in that shape
+  browser.js               clicks, forms, history, hash fragments, view transitions
+example/                   a receipts app in that shape, including hashes.js
 vendor/nunjucks-esm.js     import-map target for nunjucks' UMD build
 ```
 
@@ -41,6 +41,8 @@ example/
   receipts/views.js
   receipts/templates/receipts/list.html
   receipts/templates/receipts/detail.html
+  receipts/templates/receipts/note.html
+  hashes.js
 ```
 
 Templates live at `<app>/templates/<app>/…`, the same convention as Django's app directories loader. `INSTALLED_APPS` order wins when two apps ship the same name.
@@ -108,10 +110,9 @@ Middleware is `(getResponse, ctx) => (request) => response`. The first entry in 
 - Clicks on same-origin links are handled, except modified clicks, `download`, `target`, and `data-server`.
 - Form submits are handled the same way. `data-server` lets the browser perform a real request, which is how a write reaches Django.
 - `data-target="#main"` on a link or form sets `X-Storeys-Target` and is the swap selector when the response does not name one. The default selector is `main`.
+- `ROOT_HASHCONF` is a second URL conf matched against `location.hash` (no `#`). A hit renders that view into `response.target` and leaves the rest of the page. A miss stays an ordinary in-page anchor, so `#section` still scrolls. `{{ hashurl('note', pk=receipt.id) }}` reverses a fragment name to `#note/1/`. A fragment view has to set `target`; otherwise it would replace the page. `data-target` and hash routes work together: one is a selector on a path navigation, the other is a route in the hash.
 - Redirects are followed. 301, 302, and 303 become GET. 307 and 308 keep the method and body.
-- Back and forward re-dispatch through `popstate`.
-
-The 2016 hash-fragment URL conf (`hashes.js`) is not in vONE. A partial update is a `target` selector.
+- Back and forward re-dispatch through `popstate`. A hash-only change does not re-render the page view.
 
 ## Templates
 
@@ -130,6 +131,7 @@ Call globals the way Django's Jinja2 environment does, not with Django template 
 
 ```jinja
 <a href="{{ url('receipts:detail', pk=receipt.id) }}">{{ receipt.title }}</a>
+<a href="{{ hashurl('note', pk=receipt.id) }}">Note</a>
 <link rel="stylesheet" href="{{ static('app/app.css') }}">
 {{ csrf_input() }}
 ```
@@ -147,6 +149,8 @@ def environment(**options):
     env = Environment(**options)
     env.globals.update({
         "url": lambda name, *args, **kwargs: reverse(name, args=args, kwargs=kwargs),
+        # Hash routes are not in Django's resolver. Provide hashurl if templates call it.
+        "hashurl": lambda name, **kwargs: f"#{name}/",
         "static": lambda path: f"/static/{path.lstrip('/')}",
         "csrf_input": lambda: Markup(
             '<input type="hidden" name="csrfmiddlewaretoken" value="…">'
@@ -205,9 +209,11 @@ export default [
 
 The client should load that generated module. A hand-written copy will drift.
 
+`ROOT_HASHCONF` is the same kind of list (`path`, `re_path`, `include`, optional `appName`), but it is not a Django URL conf. It matches `location.hash`. The django-storeys port can keep emitting the module above for path routes. If it also grows a hash export, that file should be this same module shape, loaded by the client as `ROOT_HASHCONF`, rather than a second format.
+
 ## Tests
 
-`npm test` runs `node --test` (resolver, handler, templates, data client, redirect policy). `npm run test:browser` loads the example in headless Chrome, opens the receipt list, clicks Coffee, and goes back.
+`npm test` runs `node --test` (resolver, handler, hash fragments, templates, data client, redirect policy). `npm run test:browser` loads the example in headless Chrome, opens the receipt list, clicks Coffee, opens the `#note/1/` fragment, and goes back.
 
 ## License
 
@@ -216,6 +222,6 @@ BSD, copyright 2015 BeeDesk, Inc. See `LICENSE`. The old `bower.json` said MIT; 
 ## Not in vONE
 
 - Offline cache, service worker, and an outbox for writes.
-- The hash-fragment URL conf, and a jQTouch-style page stack. Partials are a target selector. Motion is View Transitions.
+- A jQTouch-style page stack. Partials are a hash route or a `data-target` selector. Motion is View Transitions.
 - A Django route exporter. The shape is described above.
 - Trust in the client. Permissions stay on the server.

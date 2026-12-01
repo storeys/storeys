@@ -37,6 +37,13 @@ def static(path):
     return "/static/" + path.lstrip("/")
 
 
+def hashurl(name, **kwargs):
+    # Hash routes are not Django paths. The example's only fragment is `#note/<pk>/`.
+    if name != "note":
+        raise RuntimeError(f"unknown hash route {name}")
+    return f"#note/{kwargs['pk']}/"
+
+
 def csrf_input():
     from markupsafe import Markup
 
@@ -47,6 +54,7 @@ def environment(**options):
     env = Environment(**options)
     env.globals.update({
         "url": url,
+        "hashurl": hashurl,
         "static": static,
         "csrf_input": csrf_input,
         "None": None,

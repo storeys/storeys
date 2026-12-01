@@ -109,4 +109,22 @@ test('Storeys wires settings, templates, and reverse', async () => {
   assert.equal(response.status, 200);
   assert.match(response.content, /Welcome/);
   assert.equal(app.reverse('receipts:list'), '/receipts/');
+  assert.equal(app.reverseHash('note', { pk: 1 }), '#note/1/');
+});
+
+test('hash conf renders a fragment and leaves an unknown hash alone', async () => {
+  const handler = await project({ isAuthenticated: true });
+  const note = await handler.handleHash(new HttpRequest({ path: '/receipts/1/', hash: '#note/1/' }));
+  assert.equal(note.status, 200);
+  assert.equal(note.target, '#note');
+  assert.match(note.content, /Note for Coffee/);
+  assert.equal(await handler.handleHash(new HttpRequest({ path: '/receipts/1/', hash: '#missing' })), null);
+  assert.equal(await handler.handleHash(new HttpRequest({ path: '/receipts/1/' })), null);
+  const html = await new Promise((ok, no) => {
+    handler.engine.env.renderString("{{ hashurl('note', pk=1) }}", {}, (err, out) => (err ? no(err) : ok(out)));
+  });
+  assert.equal(html, '#note/1/');
+  const page = await get(handler, '/receipts/1/');
+  assert.equal(page.status, 200);
+  assert.match(page.content, /href="#note\/1\/"/);
 });
