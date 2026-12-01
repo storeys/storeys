@@ -33,14 +33,15 @@ export class OfflineData extends EventTarget {
     this.shell = shell;
     this.identity = identityKey(identity);
     this.queue = new WriteQueue(store, { key: this._queueKey() });
-    this._replaying = null;
+    this._generation = 0;
+    this._abort = null;
   }
 
   start() {
     this.connectivity?.addEventListener('online', () => {
-      this.replay();
+      this._kick();
     });
-    if (this._isOnline()) this.replay();
+    if (this._isOnline()) this._kick();
     return this;
   }
 
@@ -59,14 +60,20 @@ export class OfflineData extends EventTarget {
   }
 
   async replay() {
-    if (this._replaying) return this._replaying;
-    this._replaying = this._replay().finally(() => {
-      this._replaying = null;
-    });
-    return this._replaying;
+    this._generation += 1;
+    this._abort?.abort();
+    const generation = this._generation;
+    const controller = new AbortController();
+    this._abort = controller;
+    try {
+      return await this._replay(generation, controller.signal);
+    } finally {
+      if (this._abort === controller) this._abort = null;
+    }
   }
 
   async clear() {
+    this._cancelReplay();
     const keys = await this.store.keys(this._cachePrefix());
     for (const key of keys) await this.store.delete(key);
     await this.store.delete(this._queueKey());
@@ -77,6 +84,7 @@ export class OfflineData extends EventTarget {
   async rotate(identity) {
     const next = identityKey(identity);
     if (next === this.identity) return this;
+    this._cancelReplay();
     this.identity = next;
     this.queue = new WriteQueue(this.store, { key: this._queueKey() });
     await this.shell?.rotate?.(this.identity);
@@ -85,21 +93,53 @@ export class OfflineData extends EventTarget {
     return this;
   }
 
-  async _replay() {
-    const pending = await this.queue.list();
+  _cancelReplay() {
+    this._generation += 1;
+    this._abort?.abort();
+  }
+
+  _kick() {
+    this.replay().catch((err) => {
+      if (err?.name === 'AbortError') return;
+      throw err;
+    });
+  }
+
+  async _replay(generation, signal) {
     const sent = [];
-    for (const item of pending) {
-      if (item.identity && item.identity !== this.identity) continue;
-      try {
-        await this.transport.request(item.path, { method: item.method, body: item.body });
-      } catch (err) {
-        if (isNetworkFailure(err)) throw err;
-        if (_isConstruction(err)) continue;
-        throw err;
+    const seen = new Set();
+    while (generation === this._generation && !signal.aborted) {
+      const pending = await this.queue.list();
+      const batch = pending.filter((item) => !seen.has(item.id));
+      if (!batch.length) break;
+      for (const item of batch) {
+        seen.add(item.id);
+        if (signal.aborted || generation !== this._generation) throw _abortError();
+        if (item.identity && item.identity !== this.identity) continue;
+        const live = (await this.queue.list()).find((entry) => entry.id === item.id);
+        if (!live) continue;
+        if (live.identity && live.identity !== this.identity) continue;
+        try {
+          await this.transport.request(live.path, {
+            method: live.method,
+            body: live.body,
+            signal,
+          });
+        } catch (err) {
+          if (_isAbort(err) || signal.aborted || generation !== this._generation) throw _abortError();
+          if (isNetworkFailure(err)) throw err;
+          if (_isConstruction(err)) continue;
+          throw err;
+        }
+        if (signal.aborted || generation !== this._generation) throw _abortError();
+        const after = await this.queue.list();
+        const row = after.find((entry) => entry.id === item.id);
+        if (!row || (row.identity && row.identity !== this.identity)) continue;
+        await this.queue.remove(item.id);
+        sent.push(row);
       }
-      await this.queue.remove(item.id);
-      sent.push(item);
     }
+    if (signal.aborted || generation !== this._generation) throw _abortError();
     return sent;
   }
 
@@ -191,4 +231,14 @@ function _idFromPath(path) {
 
 function _isConstruction(err) {
   return isRequestError(err) || (err instanceof TypeError && !isNetworkFailure(err));
+}
+
+function _isAbort(err) {
+  return err?.name === 'AbortError' || err?.name === 'TimeoutError';
+}
+
+function _abortError() {
+  const err = new Error('The replay was aborted');
+  err.name = 'AbortError';
+  return err;
 }

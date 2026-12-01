@@ -320,6 +320,154 @@ test('construction errors are not queued, and a poisoned entry does not block re
   assert.ok((await data.queue.list()).some((item) => item.path === '/after-http'));
 });
 
+test('clear() and rotate() cancel an in-flight replay', async () => {
+  const store = new MemoryStore();
+  const data = hangingData(store);
+  await data.queue.enqueue({
+    method: 'POST',
+    path: '/api/receipts/1/',
+    body: { memo: 'ada' },
+    identity: identityKey('ada'),
+  });
+  const entered = data.nextRequest();
+  const replay = data.replay();
+  const outcome = replay.then(() => null, (err) => err);
+  await entered;
+  await data.clear();
+  assert.equal((await outcome).name, 'AbortError');
+  assert.equal(data.successes, 0);
+  assert.equal((await data.queue.list()).length, 0);
+
+  await data.queue.enqueue({
+    method: 'POST',
+    path: '/api/receipts/1/',
+    body: { memo: 'ada' },
+    identity: identityKey('ada'),
+  });
+  const enteredAgain = data.nextRequest();
+  const again = data.replay();
+  const againOutcome = again.then(() => null, (err) => err);
+  await enteredAgain;
+  await data.rotate('grace');
+  assert.equal((await againOutcome).name, 'AbortError');
+  assert.equal(data.successes, 0);
+  assert.equal((await data.queue.list()).length, 0);
+  const adaLeft = await new WriteQueue(store, { key: `storeys:outbox:${identityKey('ada')}` }).list();
+  assert.equal(adaLeft.length, 1);
+});
+
+test('two replays send each entry at most once', async () => {
+  const store = new MemoryStore();
+  const data = hangingData(store);
+  await data.queue.enqueue({
+    method: 'POST',
+    path: '/api/receipts/1/',
+    body: { memo: 'once' },
+    identity: identityKey('ada'),
+  });
+  const entered = data.nextRequest();
+  const first = data.replay();
+  const firstOutcome = first.then(() => null, (err) => err);
+  await entered;
+  data.allow = true;
+  const second = data.replay();
+  assert.equal((await firstOutcome).name, 'AbortError');
+  await second;
+  assert.equal(data.successes, 1);
+  assert.equal((await data.queue.list()).length, 0);
+});
+
+test('an entry removed during replay is not sent, and a new write is', async () => {
+  const store = new MemoryStore();
+  const seen = [];
+  const data = new OfflineData({
+    identity: 'ada',
+    transport: {
+      async request(path) {
+        if (path === '/first') {
+          const second = (await data.queue.list()).find((item) => item.path === '/second');
+          await data.queue.remove(second.id);
+          await data.queue.enqueue({
+            method: 'POST',
+            path: '/third',
+            body: { memo: 'new' },
+            identity: identityKey('ada'),
+          });
+        }
+        seen.push(path);
+        return { ok: true };
+      },
+    },
+    store,
+  });
+  await data.queue.enqueue({ method: 'POST', path: '/first', body: { memo: 'a' }, identity: identityKey('ada') });
+  await data.queue.enqueue({ method: 'POST', path: '/second', body: { memo: 'b' }, identity: identityKey('ada') });
+  await data.replay();
+  assert.deepEqual(seen, ['/first', '/third']);
+  assert.equal((await data.queue.list()).length, 0);
+});
+
+test('an in-flight fetch is aborted when replay is cancelled', async () => {
+  let signal;
+  const fetchImpl = (url, init) => new Promise((resolve, reject) => {
+    signal = init.signal;
+    const abort = () => {
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      reject(err);
+    };
+    if (init.signal?.aborted) abort();
+    else init.signal?.addEventListener('abort', abort, { once: true });
+  });
+  const data = new OfflineData({
+    identity: 'ada',
+    transport: new DataClient({ fetchImpl }),
+    store: new MemoryStore(),
+  });
+  await data.queue.enqueue({
+    method: 'POST',
+    path: '/api/receipts/1/',
+    body: { memo: 'ada' },
+    identity: identityKey('ada'),
+  });
+  const replay = data.replay();
+  const outcome = replay.then(() => null, (err) => err);
+  while (!signal) await new Promise((resolve) => setTimeout(resolve, 0));
+  await data.clear();
+  assert.equal((await outcome).name, 'AbortError');
+  assert.equal(signal.aborted, true);
+});
+
+function hangingData(store) {
+  const waiters = [];
+  const data = new OfflineData({
+    identity: 'ada',
+    transport: {
+      request(path, { signal } = {}) {
+        if (data.allow) {
+          data.successes += 1;
+          return Promise.resolve({ ok: true });
+        }
+        return new Promise((resolve, reject) => {
+          waiters.shift()?.();
+          const abort = () => {
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+          };
+          if (signal?.aborted) abort();
+          else signal?.addEventListener('abort', abort, { once: true });
+        });
+      },
+    },
+    store,
+  });
+  data.allow = false;
+  data.successes = 0;
+  data.nextRequest = () => new Promise((resolve) => { waiters.push(resolve); });
+  return data;
+}
+
 test('connectivity follows window events and setOnline', async () => {
   const target = new EventTarget();
   target.navigator = { onLine: true };
