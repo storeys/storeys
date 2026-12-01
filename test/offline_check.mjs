@@ -38,7 +38,11 @@ const identityMatrix = `(async () => {
     post(path, body) { return this.request(path, { method: 'POST', body }); },
     async request(path, { method = 'GET', body = null } = {}) {
       calls.push({ method, body });
-      if (!this.online) throw new TypeError('network down');
+      if (!this.online) {
+        const err = new Error('network down');
+        err.name = 'NetworkError';
+        throw err;
+      }
       if (method === 'GET') return [{ id: 1, title: 'Ada', memo: '' }];
       return { ok: true };
     },

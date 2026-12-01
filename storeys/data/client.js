@@ -5,6 +5,28 @@
 
 import { Http404, PermissionDenied } from '../http.js';
 
+export class RequestError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = 'RequestError';
+  }
+}
+
+export class NetworkError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = 'NetworkError';
+  }
+}
+
+export function isRequestError(err) {
+  return err instanceof RequestError || err?.name === 'RequestError';
+}
+
+export function isNetworkFailure(err) {
+  return err instanceof NetworkError || err?.name === 'NetworkError';
+}
+
 export class DataClient {
   constructor({
     fetchImpl = globalThis.fetch,
@@ -30,17 +52,33 @@ export class DataClient {
     return this.request(path, { ...options, method: 'POST', body });
   }
 
-  async request(path, { method = 'GET', body = null, headers = {} } = {}) {
-    const upper = method.toUpperCase();
-    const init = {
-      method: upper,
-      credentials: this.credentials,
-      headers: this._headers(upper, headers),
-    };
-    if (body != null && upper !== 'GET' && upper !== 'HEAD') {
-      init.body = this._body(body, init.headers);
+  build(path, { method = 'GET', body = null, headers = {}, signal } = {}) {
+    try {
+      const upper = String(method || 'GET').toUpperCase();
+      const url = this._url(path);
+      const headerList = this._headers(upper, headers);
+      let payload;
+      if (body != null && upper !== 'GET' && upper !== 'HEAD') {
+        payload = this._body(body, headerList);
+      }
+      const init = { method: upper, credentials: this.credentials, headers: headerList };
+      if (payload != null) init.body = payload;
+      if (signal) init.signal = signal;
+      return { url, init };
+    } catch (err) {
+      throw new RequestError(err?.message || 'Could not build the request', { cause: err });
     }
-    const response = await this.fetchImpl.call(globalThis, this._url(path), init);
+  }
+
+  async request(path, options = {}) {
+    const { url, init } = this.build(path, options);
+    let response;
+    try {
+      response = await this.fetchImpl.call(globalThis, url, init);
+    } catch (err) {
+      if (_isAbort(err)) throw err;
+      throw new NetworkError(err?.message || 'Network request failed', { cause: err });
+    }
     if (response.status === 404) throw new Http404(path);
     if (response.status === 403) throw new PermissionDenied(path);
     if (!response.ok) {
@@ -55,7 +93,7 @@ export class DataClient {
   }
 
   _url(path) {
-    if (/^https?:\/\//i.test(path)) return path;
+    if (/^https?:\/\//i.test(path)) return new URL(path).href;
     if (!this.baseUrl) return path;
     return `${this.baseUrl.replace(/\/$/, '')}/${String(path).replace(/^\//, '')}`;
   }
@@ -104,4 +142,8 @@ export class MemoryData {
     const result = typeof value === 'function' ? await value(path) : value;
     return structuredClone(result);
   }
+}
+
+function _isAbort(err) {
+  return err?.name === 'AbortError' || err?.name === 'TimeoutError';
 }

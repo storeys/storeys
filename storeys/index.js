@@ -4,7 +4,7 @@ export { configure, DEFAULTS } from './conf/settings.js';
 export { include, path, re_path } from './conf/urls.js';
 export { Handler } from './core/handler.js';
 export { NoReverseMatch, Resolver, Resolver404 } from './core/resolver.js';
-export { DataClient, MemoryData } from './data/client.js';
+export { DataClient, MemoryData, NetworkError, RequestError, isNetworkFailure, isRequestError } from './data/client.js';
 export { Connectivity } from './offline/connectivity.js';
 export { OfflineData, applyCachedWrite } from './offline/data.js';
 export { identityKey } from './offline/identity.js';

@@ -9,6 +9,7 @@
 // queued. `shell` is optional: the service worker cache, or a desktop cache,
 // with clear(identity) and rotate(identity).
 
+import { isNetworkFailure, isRequestError } from '../data/client.js';
 import { Http404 } from '../http.js';
 import { identityKey } from './identity.js';
 import { WriteQueue } from './queue.js';
@@ -89,7 +90,13 @@ export class OfflineData extends EventTarget {
     const sent = [];
     for (const item of pending) {
       if (item.identity && item.identity !== this.identity) continue;
-      await this.transport.request(item.path, { method: item.method, body: item.body });
+      try {
+        await this.transport.request(item.path, { method: item.method, body: item.body });
+      } catch (err) {
+        if (isNetworkFailure(err)) throw err;
+        if (_isConstruction(err)) continue;
+        throw err;
+      }
       await this.queue.remove(item.id);
       sent.push(item);
     }
@@ -103,7 +110,7 @@ export class OfflineData extends EventTarget {
         await this._remember(path, body);
         return body;
       } catch (err) {
-        if (!_isNetworkFailure(err)) throw err;
+        if (!isNetworkFailure(err)) throw err;
       }
     }
     const cached = await this._recall(path);
@@ -112,13 +119,14 @@ export class OfflineData extends EventTarget {
   }
 
   async _write(path, method, body) {
+    this._prepare(path, method, body);
     if (!this._isOnline()) return this._enqueue(path, method, body);
     try {
       const result = await this.transport.request(path, { method, body });
       await this._patchCaches(path, method, body);
       return result;
     } catch (err) {
-      if (!_isNetworkFailure(err)) throw err;
+      if (!isNetworkFailure(err)) throw err;
       return this._enqueue(path, method, body);
     }
   }
@@ -158,6 +166,11 @@ export class OfflineData extends EventTarget {
     return `storeys:outbox:${this.identity}`;
   }
 
+  _prepare(path, method, body) {
+    if (typeof this.transport.build !== 'function') return;
+    this.transport.build(path, { method, body });
+  }
+
   _isOnline() {
     if (!this.connectivity) return true;
     return this.connectivity.online;
@@ -176,6 +189,6 @@ function _idFromPath(path) {
   return match ? Number(match[1]) : null;
 }
 
-function _isNetworkFailure(err) {
-  return err instanceof TypeError;
+function _isConstruction(err) {
+  return isRequestError(err) || (err instanceof TypeError && !isNetworkFailure(err));
 }

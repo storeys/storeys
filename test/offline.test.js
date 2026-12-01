@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { DataClient, NetworkError, RequestError } from '../storeys/data/client.js';
 import { Http404 } from '../storeys/http.js';
 import { Connectivity } from '../storeys/offline/connectivity.js';
 import { OfflineData } from '../storeys/offline/data.js';
@@ -24,7 +25,7 @@ function transport(online = true) {
     post(path, body) { return api.request(path, { method: 'POST', body }); },
     async request(path, { method = 'GET', body = null } = {}) {
       calls.push({ path, method, body });
-      if (!up) throw new TypeError('network down');
+      if (!up) throw new NetworkError('network down');
       if (method === 'GET' && path === '/api/receipts/') return structuredClone(RECEIPTS);
       if (method === 'POST' && path === '/api/receipts/1/') return { ok: true, body };
       const error = new Error(`HTTP 500 for ${path}`);
@@ -135,7 +136,7 @@ function scopedTransport() {
     post(path, body) { return this.request(path, { method: 'POST', body }); },
     async request(path, { method = 'GET', body = null } = {}) {
       calls.push({ path, method, body });
-      if (!this.online) throw new TypeError('network down');
+      if (!this.online) throw new NetworkError('network down');
       if (method === 'GET') return [{ id: 1, title: path, secret: 'ada-secret' }];
       return { ok: true, body };
     },
@@ -227,6 +228,96 @@ test('a foreign queued write is not replayed for the current account', async () 
   assert.deepEqual(sent.map((item) => item.body.memo), ['ada']);
   const left = await data.queue.list();
   assert.deepEqual(left.map((item) => item.body.memo), ['grace']);
+});
+
+test('construction errors are not queued, and a poisoned entry does not block replay', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const client = new DataClient({ fetchImpl });
+  const online = new OfflineData({
+    identity: 'ada',
+    transport: client,
+    store: new MemoryStore(),
+    connectivity: net(true).connectivity,
+  });
+  const offline = new OfflineData({
+    identity: 'ada',
+    transport: client,
+    store: new MemoryStore(),
+    connectivity: net(false).connectivity,
+  });
+  const circular = {};
+  circular.self = circular;
+  for (const data of [online, offline]) {
+    for (const body of [{ n: 1n }, circular, { toJSON() { throw new TypeError('toJSON'); } }]) {
+      await assert.rejects(data.post('/api/receipts/1/', body), RequestError);
+      assert.equal((await data.queue.list()).length, 0);
+    }
+  }
+  assert.equal(calls.length, 0);
+
+  const queued = await online.post('/api/receipts/1/', { memo: 'later' });
+  assert.equal(queued.queued, undefined);
+  const down = new DataClient({
+    fetchImpl: async () => { throw new TypeError('Failed to fetch'); },
+  });
+  const flaky = new OfflineData({
+    identity: 'ada',
+    transport: down,
+    store: new MemoryStore(),
+    connectivity: net(true).connectivity,
+  });
+  assert.equal((await flaky.post('/api/receipts/1/', { memo: 'latte' })).queued, true);
+
+  for (const status of [400, 401, 403, 404, 409, 422, 500, 503]) {
+    const http = new DataClient({ fetchImpl: async () => new Response('', { status }) });
+    const data = new OfflineData({ identity: 'ada', transport: http, store: new MemoryStore() });
+    await assert.rejects(data.post('/x', { a: 1 }));
+    assert.equal((await data.queue.list()).length, 0);
+  }
+
+  const seen = [];
+  const selective = {
+    build(path, { body } = {}) {
+      if (body?.poison) throw new RequestError('poison');
+    },
+    get(path) { return this.request(path, { method: 'GET' }); },
+    post(path, body) { return this.request(path, { method: 'POST', body }); },
+    async request(path, options = {}) {
+      this.build(path, options);
+      if (path === '/down') throw new NetworkError('down');
+      if (options.body?.status) {
+        const error = new Error(`HTTP ${options.body.status}`);
+        error.status = options.body.status;
+        throw error;
+      }
+      seen.push(path);
+      return { ok: true };
+    },
+  };
+  const store = new MemoryStore();
+  const data = new OfflineData({ identity: 'ada', transport: selective, store });
+  const key = `storeys:outbox:${identityKey('ada')}`;
+  const queue = new WriteQueue(store, { key });
+  await queue.enqueue({ method: 'POST', path: '/poison', body: { poison: true }, identity: identityKey('ada') });
+  await queue.enqueue({ method: 'POST', path: '/ok', body: { memo: 'ok' }, identity: identityKey('ada') });
+  await queue.enqueue({ method: 'POST', path: '/down', body: { memo: 'stop' }, identity: identityKey('ada') });
+  await queue.enqueue({ method: 'POST', path: '/after-down', body: { memo: 'no' }, identity: identityKey('ada') });
+  await assert.rejects(data.replay(), NetworkError);
+  assert.deepEqual(seen, ['/ok']);
+  const left = (await data.queue.list()).map((item) => item.path);
+  assert.deepEqual(left, ['/poison', '/down', '/after-down']);
+
+  await queue.remove((await queue.list()).find((item) => item.path === '/down').id);
+  await queue.remove((await queue.list()).find((item) => item.path === '/after-down').id);
+  await queue.enqueue({ method: 'POST', path: '/rejected', body: { status: 500 }, identity: identityKey('ada') });
+  await queue.enqueue({ method: 'POST', path: '/after-http', body: { memo: 'tail' }, identity: identityKey('ada') });
+  await assert.rejects(data.replay(), /500/);
+  assert.equal(seen.includes('/after-http'), false);
+  assert.ok((await data.queue.list()).some((item) => item.path === '/after-http'));
 });
 
 test('connectivity follows window events and setOnline', async () => {
