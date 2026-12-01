@@ -1,0 +1,40 @@
+{
+  "name": "storeys",
+  "version": "0.1.0",
+  "description": "Django's project layout for the browser: URL confs, apps, views, middleware, and Jinja2 templates.",
+  "type": "module",
+  "main": "./storeys/index.js",
+  "exports": {
+    ".": "./storeys/index.js",
+    "./browser": "./storeys/browser.js",
+    "./template/precompile": "./storeys/template/precompile.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "test:browser": "node test/browser_check.mjs",
+    "serve": "python3 -m http.server 8765 --bind 127.0.0.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/storeys/storeys.git"
+  },
+  "keywords": [
+    "django",
+    "jinja2",
+    "history-api",
+    "views",
+    "routing"
+  ],
+  "author": "Thomas Yip <thomas@beedesk.com>",
+  "license": "BSD-2-Clause",
+  "bugs": {
+    "url": "https://github.com/storeys/storeys/issues"
+  },
+  "homepage": "https://github.com/storeys/storeys#readme",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "nunjucks": "3.2.4"
+  }
+}

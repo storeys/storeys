@@ -1,30 +1,221 @@
-Storeys is a client-side JavaScript framework for developing maintainable web applications.
+# storeys
 
-Storeys is web ready: supports webpages served entirely by web servers. It is highly scalable as most of its content can be served as static assets.
+vONE is a small browser library that gives a web project Django's layout: settings, apps, URL confs, middleware, class-based views, and Jinja2 templates. Navigation uses the History API, and swaps run inside [View Transitions](https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API) when the browser has them.
 
-Storeys is also hybrid-mobile-app ready: an entire app can be stored in the local filesystem or packaged with Phonegap (Cordova), accessing RESTful web API.
+This is a rewrite. The 2016 tree (RequireJS, jQuery, jQTouch, the zousan Promise shim, xregexp) is not on this line. Native ES modules, `fetch`, and `Promise` are the platform. There is no build step for the library itself.
 
-Storeys is pro-isomorphic: supports server-side web frameworks such as Python Django (or other framework for JinJa) as well as being used as a SPF (Structured Page Fragment) library.
+The client is untrusted. `loginRequired`, `request.user`, and a hidden link are advisory. The server enforces every read and write.
 
----
+## Layout
 
-Storeys borrows its concepts and terminologies heavily from Django. The worlds of Storeys begins with a root `urls.js`
+```
+storeys/
+  index.js                 public exports
+  app.js                   Storeys, the object a page constructs
+  http.js                  HttpRequest, HttpResponse, Http404, PermissionDenied
+  conf/urls.js             path(), re_path(), include()
+  conf/settings.js         configure() and default settings
+  core/resolver.js         resolve() and reverse()
+  core/handler.js          middleware, then the view
+  views/generic.js         View, TemplateView, RedirectView
+  contrib/auth.js          loginRequired, sessionUser, the CSRF cookie reader
+  template/engine.js       Jinja2 syntax on nunjucks, with url/static/csrf_input
+  template/loader.js       per-app template directories
+  template/precompile.js   Node-only helper for a strict CSP
+  data/client.js           DataClient (fetch) and MemoryData (reads only)
+  browser.js               clicks, forms, history, view transitions
+example/                   a receipts app in that shape
+vendor/nunjucks-esm.js     import-map target for nunjucks' UMD build
+```
+
+An application looks like a Django project:
+
+```
+example/
+  settings.js
+  urls.js
+  index.html
+  app/templates/app/base.html
+  app/templates/app/index.html
+  receipts/urls.js
+  receipts/views.js
+  receipts/templates/receipts/list.html
+  receipts/templates/receipts/detail.html
+```
+
+Templates live at `<app>/templates/<app>/…`, the same convention as Django's app directories loader. `INSTALLED_APPS` order wins when two apps ship the same name.
+
+## Run the example
+
+```bash
+npm install
+npm test                 # node:test, no browser
+npm run test:browser     # headless Chrome: list, click a receipt, go back
+npm run serve            # http://127.0.0.1:8765/example/index.html
+```
+
+`?selftest=1` on the example page runs the same click-and-back script the browser test drives.
+
+nunjucks 3.2.4 has no ES module build. The example loads `nunjucks/browser/nunjucks.min.js` and maps the bare specifier `nunjucks` at `vendor/nunjucks-esm.js`. A page that imports storeys needs that import map, because `template/engine.js` imports `nunjucks`.
+
+## Usage
 
 ```js
-# file: storeys-project-example/apps/static/urls.js
+import { include, path } from './storeys/conf/urls.js';
+import { TemplateView } from './storeys/views/generic.js';
 
-define(
-    ['storeys/conf/urls'],
-    function(urls) {
-      var url     = urls.url,
-          include = urls.include;
-
-      return [
-          url('^receipts/', include('receipts/urls')),
-          url('^accounts/', include('accounts/urls')),
-          url('^aboutus/$', TemplateView.as_view(template_name='home/aboutus.html'),
-              name='aboutus'),
-      ];
-    }
-);
+export default [
+  path('', TemplateView.asView({ templateName: 'app/index.html' }), 'home'),
+  path('receipts/', include(() => import('./receipts/urls.js'), 'receipts')),
+];
 ```
+
+```js
+import { Storeys } from './storeys/index.js';
+import settings from './settings.js';
+
+const app = await new Storeys(settings, {
+  appRoot: new URL('./', import.meta.url).pathname,
+  readSource: async (path) => {
+    const res = await fetch(path);
+    if (!res.ok) throw new Error(`${res.status} ${path}`);
+    return res.text();
+  },
+}).start();
+
+// Paint the current URL when the document was served on a client route.
+// The static example is not, so it calls browser.go('/') instead.
+const browser = app.listen();
+await browser.start();
+```
+
+`settings.js` is `configure({ INSTALLED_APPS, ROOT_URLCONF, MIDDLEWARE, LOGIN_URL, STATIC_URL, … })`. Extra keys are kept. `fetchUser(request)` supplies `request.user` through the `sessionUser` middleware. `data` is the object views call (`ctx.data.get('/api/receipts/')`). From an installed package the same entry points are `import { Storeys, path, include, loginRequired } from 'storeys'`. The example in this repo uses relative paths, because that is what the browser loads with no bundler.
+
+URL routes have no leading slash. `path()` converters are `int`, `str`, `slug`, `uuid`, and `path`. A bare `<pk>` is `str`. `int` values come back as numbers. `uuid` comes back as a string, not a UUID object. `re_path()` accepts Python's `(?P<name>…)` and should be anchored with `^` and `$` the way Django's is. `include()` takes a pattern list or `() => import('./app/urls.js')`, plus an optional namespace. A module may also export `appName`; that namespace is used when `include()` omits one. Names are reversed as `namespace:name`. vONE does not implement Django's `current_app`: mount an app twice by giving each `include()` its own namespace.
+
+`reverse()` runs after `start()` (which loads every `include()`). It rebuilds a URL from literals and named groups, and rejects a value that does not match its group. A leftover quantifier or alternation raises `NoReverseMatch`.
+
+Middleware is `(getResponse, ctx) => (request) => response`. The first entry in `MIDDLEWARE` is the outermost. `ctx` carries `settings`, `engine`, `resolver`, `data`, and `csrfToken`. `APPEND_SLASH` defaults to on: a GET or HEAD that misses, but would hit with a trailing slash, is a 301, as in Django's `CommonMiddleware`.
+
+`View.asView()`, `TemplateView`, and `RedirectView` are classes. `HEAD` with no `head()` method calls `get()`. A view returns an `HttpResponse`. `Http404` and `PermissionDenied` become 404 and 403. A miss (no pattern matched) is also a 404, with `response.unresolved` set, and the browser then calls `location.assign` so the server can answer. A view that raises `Http404` does not: the client renders that 404. `handler404` and `handler403` on settings replace the default pages.
+
+`loginRequired(view)` redirects an anonymous user to `LOGIN_URL?next=`. That is a navigation hint. It does not check a credential.
+
+## Browser
+
+`browser.js` is the only module that touches the DOM.
+
+- Clicks on same-origin links are handled, except modified clicks, `download`, `target`, and `data-server`.
+- Form submits are handled the same way. `data-server` lets the browser perform a real request, which is how a write reaches Django.
+- `data-target="#main"` on a link or form sets `X-Storeys-Target` and is the swap selector when the response does not name one. The default selector is `main`.
+- Redirects are followed. 301, 302, and 303 become GET. 307 and 308 keep the method and body.
+- Back and forward re-dispatch through `popstate`.
+
+The 2016 hash-fragment URL conf (`hashes.js`) is not in vONE. A partial update is a `target` selector.
+
+## Templates
+
+Templates are Jinja2, so a Django project can render the same files with its Jinja2 backend. The client engine is [nunjucks](https://mozilla.github.io/nunjucks/) 3.2.4 (April 2023, the current release). It is the practical choice, not the ideal one:
+
+| Engine | Why it lost or won |
+| --- | --- |
+| nunjucks 3.2.4 | `extends`, `include`, macros, an async loader, and a precompile path. Last release 2023. Compiles with `new Function` unless templates are precompiled. |
+| [minijinja-js](https://github.com/mitsuhiko/minijinja) 3.x | Closest semantics, actively maintained, no `eval`. The loader is synchronous, filters cannot be async, and the author describes the wasm build as the wrong size for real browser rendering. |
+| un-jinja | Small and current, but no `extends` / `include` / macros. |
+| binja | Bun, not a browser import map. |
+
+The loader is a seam (`getSource(name)` plus optional `getCompiled(name)`), so a later engine can replace nunjucks without views changing.
+
+Call globals the way Django's Jinja2 environment does, not with Django template tags:
+
+```jinja
+<a href="{{ url('receipts:detail', pk=receipt.id) }}">{{ receipt.title }}</a>
+<link rel="stylesheet" href="{{ static('app/app.css') }}">
+{{ csrf_input() }}
+```
+
+`TemplateView` also puts `csrf_token` (the raw token) and `request` in the context. `None`, `True`, and `False` are globals. `{% if value is none %}` is true only for `null`.
+
+On the server, the same calls need the same globals. Django does not add them for you:
+
+```python
+from django.urls import reverse
+from jinja2 import Environment
+from markupsafe import Markup
+
+def environment(**options):
+    env = Environment(**options)
+    env.globals.update({
+        "url": lambda name, *args, **kwargs: reverse(name, args=args, kwargs=kwargs),
+        "static": lambda path: f"/static/{path.lstrip('/')}",
+        "csrf_input": lambda: Markup(
+            '<input type="hidden" name="csrfmiddlewaretoken" value="…">'
+        ),
+    })
+    return env
+```
+
+`test/jinja_parity.py` renders the example pages with Django 6.1's Jinja2 backend and compares them to storeys. They match once whitespace is collapsed. It is not part of `npm test`.
+
+Gaps, if a template is shared with Jinja2:
+
+- There is no slice syntax (`items[1:]`). Slice in the view, or pass the slice in the context.
+- `missing == None` is true in JavaScript, because a missing value is `undefined` and `undefined == null`. Prefer `is none` or `is undefined`.
+- nunjucks does not add Python's dict methods (`items`, `keys`, `get`, …). Those names stay ordinary fields, which a receipts app wants.
+- `uuid` path values are strings.
+
+### Strict CSP
+
+nunjucks compiles a template with `new Function` (`src/environment.js`). A page with a strict CSP can instead precompile in Node and pass the objects in. Rendering those objects does not call `new Function`:
+
+```js
+import { precompile } from 'storeys/template/precompile';
+import { readFileSync } from 'node:fs';
+
+const compiled = {
+  'app/index.html': precompile('app/index.html', readFileSync('app/templates/app/index.html', 'utf8')),
+};
+```
+
+```js
+new Storeys(settings, { compiled, csrfToken });
+```
+
+`storeys/template/precompile.js` is Node-only (`node:vm`). Do not import it from a page. A compiled name wins over `readSource`, so a project can mix both while it moves.
+
+## Data
+
+`DataClient` is a `fetch` wrapper: `credentials: 'same-origin'`, JSON in and out, and the CSRF header (`X-CSRFToken` by default) on methods other than GET, HEAD, and OPTIONS. Status 404 becomes `Http404`. Status 403 becomes `PermissionDenied`. Anything else with a failed status throws an `Error` with `.status`. It does not decide that the call was allowed.
+
+`MemoryData` serves cloned reads for the example and for tests. `post()` throws. Writes go to the server.
+
+Offline rendering is a seam, not a feature. Point `readSource` or `compiled` at a packaged tree, and point `data` at a client that can answer without the network. storeys does not ship a cache, a service worker, or an outbox.
+
+## Routes from Django
+
+[django-storeys](https://github.com/storeys/django-storeys) is the 2016 Python 2 companion. It is out of scope here. The idea still holds: one URL conf, written for Django, exported for the client. A Django 6 exporter should walk the live resolver (`get_resolver().url_patterns`), keep an allow-list of views that are safe to run in the browser, and emit an ES module:
+
+```js
+export const appName = 'receipts';
+export default [
+  path('', list, 'list'),
+  path('<int:pk>/', detail, 'detail'),
+];
+```
+
+The client should load that generated module. A hand-written copy will drift.
+
+## Tests
+
+`npm test` runs `node --test` (resolver, handler, templates, data client, redirect policy). `npm run test:browser` loads the example in headless Chrome, opens the receipt list, clicks Coffee, and goes back.
+
+## License
+
+BSD, copyright 2015 BeeDesk, Inc. See `LICENSE`. The old `bower.json` said MIT; that file is gone, and it was wrong. vONE did not relicense.
+
+## Not in vONE
+
+- Offline cache, service worker, and an outbox for writes.
+- The hash-fragment URL conf, and a jQTouch-style page stack. Partials are a target selector. Motion is View Transitions.
+- A Django route exporter. The shape is described above.
+- Trust in the client. Permissions stay on the server.
