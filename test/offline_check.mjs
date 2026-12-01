@@ -1,0 +1,213 @@
+// Headless Chrome: precache the shell and templates, go offline, open a cached
+// receipt, queue a memo, come back online, and see the memo reach the server.
+//
+//   node test/offline_check.mjs
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const RECEIPTS = [
+  { id: 1, title: 'Coffee', amount: '4.50', month: '2026-11', memo: '' },
+  { id: 2, title: 'Paper', amount: '12.00', month: '2026-10', memo: '' },
+];
+const posts = [];
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+};
+
+const profile = mkdtempSync(join(tmpdir(), 'storeys-chrome-offline-'));
+let server;
+let chrome;
+
+try {
+  const port = await serve(root);
+  const devtools = await launchChrome();
+  const text = await runPage(devtools, port);
+  console.log(text || '(offline test did not finish)');
+  const synced = posts.some((body) => body.memo === 'latte');
+  const ok = text.includes('ready')
+    && text.includes('detail Coffee')
+    && text.includes('queued')
+    && text.includes('synced')
+    && synced;
+  if (!synced) console.error('server posts:', JSON.stringify(posts));
+  process.exitCode = ok ? 0 : 1;
+} catch (err) {
+  console.error(err);
+  process.exitCode = 1;
+} finally {
+  chrome?.kill('SIGKILL');
+  if (server) await new Promise((resolve) => server.close(resolve));
+  rmSync(profile, { recursive: true, force: true });
+}
+
+function serve(directory) {
+  server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/api/receipts/' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(RECEIPTS));
+      return;
+    }
+    if (url.pathname === '/api/receipts/1/' && req.method === 'POST') {
+      readBody(req).then((body) => {
+        posts.push(body);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(body));
+      });
+      return;
+    }
+    try {
+      let pathname = decodeURIComponent(url.pathname);
+      if (pathname.endsWith('/')) pathname += 'index.html';
+      const file = normalize(join(directory, pathname));
+      if (!file.startsWith(directory)) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
+      const body = readFileSync(file);
+      res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' });
+      res.end(body);
+    } catch {
+      res.writeHead(404);
+      res.end('not found');
+    }
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+  });
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString() || '{}'));
+      } catch (err) {
+        reject(err);
+      }
+    });
+  });
+}
+
+function launchChrome() {
+  chrome = spawn('google-chrome', [
+    '--headless=new',
+    '--no-sandbox',
+    '--disable-gpu',
+    '--disable-dev-shm-usage',
+    '--disable-extensions',
+    `--user-data-dir=${profile}`,
+    '--remote-debugging-port=0',
+    'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Chrome did not open a DevTools port')), 15000);
+    chrome.stderr.on('data', (buf) => {
+      const match = String(buf).match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+      if (!match) return;
+      clearTimeout(timer);
+      resolve(match[1]);
+    });
+    chrome.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited before DevTools was ready (${code})`));
+    });
+  });
+}
+
+async function runPage(devtoolsPort, pagePort) {
+  const pages = await fetch(`http://127.0.0.1:${devtoolsPort}/json`).then((res) => res.json());
+  const page = pages.find((entry) => entry.type === 'page');
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve);
+    ws.addEventListener('error', () => reject(new Error('DevTools socket failed')));
+  });
+  let id = 0;
+  const pending = new Map();
+  const logs = [];
+  ws.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.id && pending.has(message.id)) pending.get(message.id)(message.result);
+    if (message.method === 'Runtime.consoleAPICalled') {
+      logs.push(message.params.args.map((arg) => arg.value ?? arg.description).join(' '));
+    }
+    if (message.method === 'Runtime.exceptionThrown') {
+      logs.push(`exception: ${message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text}`);
+    }
+  });
+  const send = (method, params = {}) => new Promise((resolve) => {
+    pending.set(++id, resolve);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async (expression) => {
+    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) {
+      throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+    }
+    return result.result?.value;
+  };
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  await send('Runtime.enable');
+  await send('Page.enable');
+  await send('Network.enable');
+  await send('Page.navigate', { url: `http://127.0.0.1:${pagePort}/example/offline.html` });
+
+  let text = '';
+  for (let i = 0; i < 80 && !text.includes('ready'); i += 1) {
+    await sleep(250);
+    text = await evaluate("document.getElementById('selftest')?.textContent || ''") || '';
+  }
+  if (!text.includes('ready')) return `${text}\n${logs.join('\n')}`;
+
+  await send('Network.emulateNetworkConditions', {
+    offline: true,
+    latency: 0,
+    downloadThroughput: 0,
+    uploadThroughput: 0,
+  });
+  await sleep(200);
+  const detail = await evaluate(`(async () => {
+    await window.__storeys.go('/receipts/1/');
+    const title = document.querySelector('#main h1')?.textContent || '';
+    const queued = await window.__storeys.post('/api/receipts/1/', { memo: 'latte' });
+    const rows = await window.__storeys.get('/api/receipts/');
+    const memo = rows.find((row) => row.id === 1)?.memo;
+    const waiting = (await window.__storeys.queue()).length;
+    document.getElementById('selftest').textContent += '\\ndetail ' + title + '\\nqueued ' + waiting + ' ' + memo + ' ' + queued.queued;
+    return document.getElementById('selftest').textContent;
+  })()`);
+  text = detail || text;
+
+  await send('Network.emulateNetworkConditions', {
+    offline: false,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1,
+  });
+  for (let i = 0; i < 40 && !posts.some((body) => body.memo === 'latte'); i += 1) {
+    await sleep(200);
+  }
+  const synced = await evaluate(`(async () => {
+    const waiting = (await window.__storeys.queue()).length;
+    const line = 'synced ' + waiting + ' online=' + window.__storeys.online();
+    document.getElementById('selftest').textContent += '\\n' + line;
+    return document.getElementById('selftest').textContent;
+  })()`);
+  if (logs.length) console.log(logs.join('\n'));
+  ws.close();
+  return synced || text;
+}

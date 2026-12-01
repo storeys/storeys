@@ -24,7 +24,8 @@ storeys/
   template/precompile.js   Node-only helper for a strict CSP
   data/client.js           DataClient (fetch) and MemoryData (reads only)
   browser.js               clicks, forms, history, hash fragments, view transitions
-example/                   a receipts app in that shape, including hashes.js
+  offline/                 cache, outbox, connectivity, service worker
+example/                   a receipts app in that shape, including hashes.js and offline.html
 vendor/nunjucks-esm.js     import-map target for nunjucks' UMD build
 ```
 
@@ -193,7 +194,34 @@ new Storeys(settings, { compiled, csrfToken });
 
 `MemoryData` serves cloned reads for the example and for tests. `post()` throws. Writes go to the server.
 
-Offline rendering is a seam, not a feature. Point `readSource` or `compiled` at a packaged tree, and point `data` at a client that can answer without the network. storeys does not ship a cache, a service worker, or an outbox.
+## Offline
+
+`OfflineData` is a `ctx.data` implementation. It takes a `transport` (a `DataClient`, or anything with `get` / `post` / `request`), a `store`, and a `Connectivity`. Online reads go to the transport and are copied into the store. Offline reads come back from the store. Offline writes, and writes that fail before any HTTP status, are appended to a `WriteQueue` in that same store and replayed when `Connectivity` fires `online`. An HTTP 4xx or 5xx is the server's answer and is not queued. The server stays the authority.
+
+`IndexedDbStore` is the browser store. `MemoryStore` is the same methods for tests. A Capacitor, Tauri, or `file:` shell passes its own store and transport, and calls `connectivity.setOnline()` from its own network monitor. Browser `online` / `offline` events are what `Connectivity.start()` listens to.
+
+The service worker in `storeys/offline/worker.js` is cache-first for `.html`, `.js`, `.mjs`, and `.css` (the shell, templates, and precompiled bundles you list). It does not cache API calls. Register a script under the scope you need; `example/sw.js` imports the library worker and covers `/example/`. `registerCache({ script, urls })` precaches the list. A wider scope than the script's directory needs a `Service-Worker-Allowed` response header.
+
+```js
+import { Connectivity } from './storeys/offline/connectivity.js';
+import { OfflineData } from './storeys/offline/data.js';
+import { IndexedDbStore } from './storeys/offline/store.js';
+import { DataClient } from './storeys/data/client.js';
+import { registerCache } from './storeys/offline/register.js';
+
+const connectivity = new Connectivity().start();
+const data = new OfflineData({
+  transport: new DataClient(),
+  store: new IndexedDbStore(),
+  connectivity,
+}).start();
+await registerCache({
+  script: new URL('./sw.js', import.meta.url).href,
+  urls: [new URL('./index.html', import.meta.url).href],
+});
+```
+
+`example/offline.html` is that wiring. `npm run test:offline` loads it in headless Chrome, drops the network, opens a cached receipt, queues a memo, restores the network, and checks that the memo reached the test server.
 
 ## Routes from Django
 
@@ -213,7 +241,7 @@ The client should load that generated module. A hand-written copy will drift.
 
 ## Tests
 
-`npm test` runs `node --test` (resolver, handler, hash fragments, templates, data client, redirect policy). `npm run test:browser` loads the example in headless Chrome, opens the receipt list, clicks Coffee, opens the `#note/1/` fragment, and goes back.
+`npm test` runs `node --test` (resolver, handler, hash fragments, templates, data client, offline queue, redirect policy). `npm run test:browser` loads the example in headless Chrome, opens the receipt list, clicks Coffee, opens the `#note/1/` fragment, and goes back. `npm run test:offline` goes offline, opens a cached receipt, queues a write, and syncs it after reconnect.
 
 ## License
 
@@ -221,7 +249,7 @@ BSD, copyright 2015 BeeDesk, Inc. See `LICENSE`. The old `bower.json` said MIT; 
 
 ## Not in vONE
 
-- Offline cache, service worker, and an outbox for writes.
 - A jQTouch-style page stack. Partials are a hash route or a `data-target` selector. Motion is View Transitions.
+- Conflict handling when a queued write is rejected. Replay stops on that item and leaves it in the queue. The server is the authority; the client does not merge.
 - A Django route exporter. The shape is described above.
 - Trust in the client. Permissions stay on the server.

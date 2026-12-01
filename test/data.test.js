@@ -27,6 +27,17 @@ test('POST sends the CSRF header and parses JSON', async () => {
   assert.equal(calls[0].init.body, '{"memo":"x"}');
 });
 
+test('fetch keeps its window receiver', async () => {
+  let receiver;
+  const fetchImpl = function fetchImpl() {
+    receiver = this;
+    return new Response('ok', { status: 200, headers: { 'content-type': 'text/plain' } });
+  };
+  const client = new DataClient({ fetchImpl });
+  assert.equal(await client.get('/health'), 'ok');
+  assert.equal(receiver, globalThis);
+});
+
 test('GET does not send a CSRF header', async () => {
   let headers;
   const fetchImpl = async (url, init) => {

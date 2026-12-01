@@ -1,6 +1,6 @@
-// A small fetch wrapper for views. Swap it for another object with the same
-// methods (see MemoryData) when the app is offline or the example has no API.
-// A 403 or 404 from the server becomes PermissionDenied or Http404. The client
+// A small fetch wrapper for views. Swap it for MemoryData when there is no API,
+// or pass it as OfflineData's transport when reads and writes must survive
+// offline. A 403 or 404 from the server becomes PermissionDenied or Http404. The client
 // does not decide that the call was allowed; it only reports what the server said.
 
 import { Http404, PermissionDenied } from '../http.js';
@@ -40,7 +40,7 @@ export class DataClient {
     if (body != null && upper !== 'GET' && upper !== 'HEAD') {
       init.body = this._body(body, init.headers);
     }
-    const response = await this.fetchImpl(this._url(path), init);
+    const response = await this.fetchImpl.call(globalThis, this._url(path), init);
     if (response.status === 404) throw new Http404(path);
     if (response.status === 403) throw new PermissionDenied(path);
     if (!response.ok) {

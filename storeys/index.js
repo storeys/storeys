@@ -5,6 +5,11 @@ export { include, path, re_path } from './conf/urls.js';
 export { Handler } from './core/handler.js';
 export { NoReverseMatch, Resolver, Resolver404 } from './core/resolver.js';
 export { DataClient, MemoryData } from './data/client.js';
+export { Connectivity } from './offline/connectivity.js';
+export { OfflineData, applyCachedWrite } from './offline/data.js';
+export { WriteQueue } from './offline/queue.js';
+export { registerCache } from './offline/register.js';
+export { IndexedDbStore, MemoryStore } from './offline/store.js';
 export { Browser, navigationFor } from './browser.js';
 export {
   Http404,

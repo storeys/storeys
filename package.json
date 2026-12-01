@@ -12,6 +12,7 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "test:browser": "node test/browser_check.mjs",
+    "test:offline": "node test/offline_check.mjs",
     "serve": "python3 -m http.server 8765 --bind 127.0.0.1"
   },
   "repository": {
