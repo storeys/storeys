@@ -7,8 +7,9 @@ export { NoReverseMatch, Resolver, Resolver404 } from './core/resolver.js';
 export { DataClient, MemoryData } from './data/client.js';
 export { Connectivity } from './offline/connectivity.js';
 export { OfflineData, applyCachedWrite } from './offline/data.js';
+export { identityKey } from './offline/identity.js';
 export { WriteQueue } from './offline/queue.js';
-export { registerCache } from './offline/register.js';
+export { clearShellCache, registerCache, setShellIdentity, shellForServiceWorker } from './offline/register.js';
 export { IndexedDbStore, MemoryStore } from './offline/store.js';
 export { Browser, navigationFor } from './browser.js';
 export {

@@ -9,7 +9,7 @@ export class WriteQueue {
     this.key = key;
   }
 
-  async enqueue({ method = 'POST', path, body = null } = {}) {
+  async enqueue({ method = 'POST', path, body = null, identity = null } = {}) {
     if (!path) throw new TypeError('WriteQueue.enqueue needs a path');
     const items = await this.list();
     const item = {
@@ -17,6 +17,7 @@ export class WriteQueue {
       method: String(method).toUpperCase(),
       path,
       body,
+      identity,
       createdAt: Date.now(),
     };
     items.push(item);

@@ -23,6 +23,50 @@ const TYPES = {
   '.json': 'application/json; charset=utf-8',
 };
 
+const identityMatrix = `(async () => {
+  const { IndexedDbStore } = await import('/storeys/offline/store.js');
+  const { OfflineData } = await import('/storeys/offline/data.js');
+  const { WriteQueue } = await import('/storeys/offline/queue.js');
+  const { Connectivity } = await import('/storeys/offline/connectivity.js');
+  const { identityKey } = await import('/storeys/offline/identity.js');
+  const store = new IndexedDbStore({ name: 'storeys-identity-matrix' });
+  await store.clear();
+  const calls = [];
+  const wire = {
+    online: true,
+    get(path) { return this.request(path, { method: 'GET' }); },
+    post(path, body) { return this.request(path, { method: 'POST', body }); },
+    async request(path, { method = 'GET', body = null } = {}) {
+      calls.push({ method, body });
+      if (!this.online) throw new TypeError('network down');
+      if (method === 'GET') return [{ id: 1, title: 'Ada', memo: '' }];
+      return { ok: true };
+    },
+  };
+  const connectivity = new Connectivity({ target: new EventTarget() }).start();
+  const data = new OfflineData({ identity: 'ada', transport: wire, store, connectivity }).start();
+  await data.get('/api/receipts/');
+  connectivity.setOnline(false);
+  wire.online = false;
+  await data.post('/api/receipts/1/', { memo: 'from-ada' });
+  await data.rotate('grace');
+  let missed = false;
+  try { await data.get('/api/receipts/'); } catch (err) { missed = err.name === 'Http404'; }
+  if (!missed) throw new Error('grace saw ada cache');
+  if ((await data.queue.list()).length !== 0) throw new Error('grace has ada queue');
+  wire.online = true;
+  connectivity.setOnline(true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  if (calls.some((call) => call.method === 'POST')) throw new Error('ada write replayed as grace');
+  const adaQueue = await new WriteQueue(store, { key: 'storeys:outbox:' + identityKey('ada') }).list();
+  if (adaQueue.length !== 1 || adaQueue[0].body.memo !== 'from-ada') throw new Error('ada queue missing');
+  const keys = await store.keys('');
+  if (!keys.some((key) => String(key).startsWith('storeys:cache:ada:'))) throw new Error('ada key missing ' + keys.join(','));
+  if (keys.some((key) => String(key).startsWith('storeys:cache:grace:'))) throw new Error('grace key leaked');
+  await store.clear();
+  return 'idb isolated';
+})()`;
+
 const profile = mkdtempSync(join(tmpdir(), 'storeys-chrome-offline-'));
 let server;
 let chrome;
@@ -34,9 +78,12 @@ try {
   console.log(text || '(offline test did not finish)');
   const synced = posts.some((body) => body.memo === 'latte');
   const ok = text.includes('ready')
+    && text.includes('shell ada')
+    && text.includes('idb isolated')
     && text.includes('detail Coffee')
     && text.includes('queued')
     && text.includes('synced')
+    && text.includes('shell cleared')
     && synced;
   if (!synced) console.error('server posts:', JSON.stringify(posts));
   process.exitCode = ok ? 0 : 1;
@@ -173,6 +220,12 @@ async function runPage(devtoolsPort, pagePort) {
   }
   if (!text.includes('ready')) return `${text}\n${logs.join('\n')}`;
 
+  const shellNames = await evaluate('caches.keys()');
+  if (!shellNames.includes('storeys-shell-v1:ada')) {
+    return `${text}\nshell caches ${JSON.stringify(shellNames)}\n${logs.join('\n')}`;
+  }
+  const idb = await evaluate(identityMatrix);
+
   await send('Network.emulateNetworkConditions', {
     offline: true,
     latency: 0,
@@ -204,10 +257,13 @@ async function runPage(devtoolsPort, pagePort) {
   const synced = await evaluate(`(async () => {
     const waiting = (await window.__storeys.queue()).length;
     const line = 'synced ' + waiting + ' online=' + window.__storeys.online();
-    document.getElementById('selftest').textContent += '\\n' + line;
+    await window.__storeys.clear();
+    const names = await caches.keys();
+    const cleared = names.includes('storeys-shell-v1:ada') ? 'still-ada' : 'shell cleared';
+    document.getElementById('selftest').textContent += '\\n' + line + '\\n' + cleared;
     return document.getElementById('selftest').textContent;
   })()`);
   if (logs.length) console.log(logs.join('\n'));
   ws.close();
-  return synced || text;
+  return `${synced || text}\nshell ada\n${idb}`;
 }

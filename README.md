@@ -196,7 +196,9 @@ new Storeys(settings, { compiled, csrfToken });
 
 ## Offline
 
-`OfflineData` is a `ctx.data` implementation. It takes a `transport` (a `DataClient`, or anything with `get` / `post` / `request`), a `store`, and a `Connectivity`. Online reads go to the transport and are copied into the store. Offline reads come back from the store. Offline writes, and writes that fail before any HTTP status, are appended to a `WriteQueue` in that same store and replayed when `Connectivity` fires `online`. An HTTP 4xx or 5xx is the server's answer and is not queued. The server stays the authority.
+`OfflineData` is a `ctx.data` implementation. It takes a `transport` (a `DataClient`, or anything with `get` / `post` / `request`), a `store`, a `Connectivity`, and a required `identity` (a user id, or `{ id }` / `{ userId }` / `{ pk }`). Online reads go to the transport and are copied into the store under that identity. Offline reads come back from that namespace only. Offline writes, and writes that fail before any HTTP status, are appended to a `WriteQueue` keyed by the same identity and replayed when `Connectivity` fires `online`. A queued write from one account is never sent after `rotate()` to another. An HTTP 4xx or 5xx is the server's answer and is not queued. The server stays the authority.
+
+`null`, `undefined`, and `''` are rejected. A logged-out session still needs an explicit id, such as `'anonymous'`. On logout call `clear()`, which deletes that identity's cached responses and its queue. On account change call `rotate(nextId)`, which switches the namespace and does not read or replay the previous account. `clear()` does not delete the other account's keys. Pass `shell: shellForServiceWorker()` so logout and rotation also drop or switch the service-worker cache (`storeys-shell-v1:<identity>`). Without an active identity the worker does not answer from a cache, so one account's shell is not served to the next.
 
 `IndexedDbStore` is the browser store. `MemoryStore` is the same methods for tests. A Capacitor, Tauri, or `file:` shell passes its own store and transport, and calls `connectivity.setOnline()` from its own network monitor. Browser `online` / `offline` events are what `Connectivity.start()` listens to.
 
@@ -207,16 +209,19 @@ import { Connectivity } from './storeys/offline/connectivity.js';
 import { OfflineData } from './storeys/offline/data.js';
 import { IndexedDbStore } from './storeys/offline/store.js';
 import { DataClient } from './storeys/data/client.js';
-import { registerCache } from './storeys/offline/register.js';
+import { registerCache, shellForServiceWorker } from './storeys/offline/register.js';
 
 const connectivity = new Connectivity().start();
 const data = new OfflineData({
+  identity: user.id,
   transport: new DataClient(),
   store: new IndexedDbStore(),
   connectivity,
+  shell: shellForServiceWorker(),
 }).start();
 await registerCache({
   script: new URL('./sw.js', import.meta.url).href,
+  identity: user.id,
   urls: [new URL('./index.html', import.meta.url).href],
 });
 ```

@@ -1,34 +1,37 @@
 // Data client that reads through a transport and keeps a copy in `store`.
-// While offline, or when the transport fails before any HTTP status, reads
-// come from that copy and writes are appended to `queue` and replayed on the
-// next `online` event. HTTP 4xx/5xx are the server's answer and are not queued.
+// The copy and the write queue are namespaced by `identity`, so two accounts
+// on one browser profile do not share cached API data or replay each other's
+// writes. Call clear() on logout and rotate() when the account changes.
 //
-// `transport` is a DataClient today. A desktop shell passes another object
-// with get/post/request. `applyWrite` updates the cached collection so the
-// page can show a queued change before the server has it. The server remains
-// the authority when the replay response arrives.
+// While offline, or when the transport fails before any HTTP status, reads
+// come from that copy and writes are appended to the queue and replayed on
+// the next `online` event. HTTP 4xx/5xx are the server's answer and are not
+// queued. `shell` is optional: the service worker cache, or a desktop cache,
+// with clear(identity) and rotate(identity).
 
 import { Http404 } from '../http.js';
+import { identityKey } from './identity.js';
 import { WriteQueue } from './queue.js';
 
 export class OfflineData extends EventTarget {
   constructor({
     transport,
     store,
-    queue = null,
+    identity,
     connectivity = null,
     applyWrite = applyCachedWrite,
-    cachePrefix = 'storeys:cache:',
+    shell = null,
   } = {}) {
     super();
     if (!transport) throw new TypeError('OfflineData needs a transport');
     if (!store) throw new TypeError('OfflineData needs a store');
     this.transport = transport;
     this.store = store;
-    this.queue = queue || new WriteQueue(store);
     this.connectivity = connectivity;
     this.applyWrite = applyWrite;
-    this.cachePrefix = cachePrefix;
+    this.shell = shell;
+    this.identity = identityKey(identity);
+    this.queue = new WriteQueue(store, { key: this._queueKey() });
     this._replaying = null;
   }
 
@@ -56,13 +59,41 @@ export class OfflineData extends EventTarget {
 
   async replay() {
     if (this._replaying) return this._replaying;
-    this._replaying = this.queue.replay((item) => this.transport.request(item.path, {
-      method: item.method,
-      body: item.body,
-    })).finally(() => {
+    this._replaying = this._replay().finally(() => {
       this._replaying = null;
     });
     return this._replaying;
+  }
+
+  async clear() {
+    const keys = await this.store.keys(this._cachePrefix());
+    for (const key of keys) await this.store.delete(key);
+    await this.store.delete(this._queueKey());
+    await this.shell?.clear?.(this.identity);
+    this.dispatchEvent(new Event('cleared'));
+  }
+
+  async rotate(identity) {
+    const next = identityKey(identity);
+    if (next === this.identity) return this;
+    this.identity = next;
+    this.queue = new WriteQueue(this.store, { key: this._queueKey() });
+    await this.shell?.rotate?.(this.identity);
+    if (this._isOnline()) await this.replay();
+    this.dispatchEvent(new Event('rotated'));
+    return this;
+  }
+
+  async _replay() {
+    const pending = await this.queue.list();
+    const sent = [];
+    for (const item of pending) {
+      if (item.identity && item.identity !== this.identity) continue;
+      await this.transport.request(item.path, { method: item.method, body: item.body });
+      await this.queue.remove(item.id);
+      sent.push(item);
+    }
+    return sent;
   }
 
   async _read(path) {
@@ -93,30 +124,38 @@ export class OfflineData extends EventTarget {
   }
 
   async _enqueue(path, method, body) {
-    const item = await this.queue.enqueue({ method, path, body });
+    const item = await this.queue.enqueue({ method, path, body, identity: this.identity });
     await this._patchCaches(path, method, body);
     this.dispatchEvent(new Event('queued'));
     return { queued: true, id: item.id };
   }
 
   async _remember(path, body) {
-    await this.store.set(this.cachePrefix + path, { body });
+    await this.store.set(this._cachePrefix() + path, { body });
   }
 
   async _recall(path) {
-    const row = await this.store.get(this.cachePrefix + path);
+    const row = await this.store.get(this._cachePrefix() + path);
     if (!row || typeof row !== 'object' || !('body' in row)) return { hit: false, body: null };
     return { hit: true, body: row.body };
   }
 
   async _patchCaches(path, method, body) {
-    const keys = await this.store.keys(this.cachePrefix);
+    const keys = await this.store.keys(this._cachePrefix());
     for (const key of keys) {
       const row = await this.store.get(key);
       if (!row || typeof row !== 'object' || !('body' in row)) continue;
       const next = this.applyWrite(row.body, { path, method, body });
       if (next !== row.body) await this.store.set(key, { body: next });
     }
+  }
+
+  _cachePrefix() {
+    return `storeys:cache:${this.identity}:`;
+  }
+
+  _queueKey() {
+    return `storeys:outbox:${this.identity}`;
   }
 
   _isOnline() {
