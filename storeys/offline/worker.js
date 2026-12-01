@@ -1,0 +1,79 @@
+// Service worker for the app shell, templates, and precompiled bundles.
+// Imported by the script you register (example/sw.js). Do not import this
+// from a page: the listeners bind to the service worker global.
+//
+// The active identity is stored in the Cache API and restored before a fetch
+// is answered, including after the browser kills and restarts this worker.
+// GET requests for .html, .js, .mjs, and .css are cache-first for that
+// identity, then network. API calls are left to the page.
+
+import { createShell } from './shell.js';
+
+const shell = createShell({
+  caches: self.caches,
+  fetchImpl: (request) => fetch(request),
+});
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(Promise.all([self.clients.claim(), shell.start()]));
+});
+
+self.addEventListener('message', (event) => {
+  const data = event.data || {};
+  if (data.type === 'precache') {
+    event.waitUntil(_precache(data, event.source));
+    return;
+  }
+  if (data.type === 'identity') {
+    event.waitUntil(_identify(data.identity, event.source));
+    return;
+  }
+  if (data.type === 'clear') {
+    event.waitUntil(_clear(data.identity, event.source));
+  }
+});
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+  if (!_isShell(url.pathname)) return;
+  event.respondWith(shell.handleFetch(event.request));
+});
+
+async function _precache(data, source) {
+  if (!data.identity) {
+    source?.postMessage({ type: 'precache-done', error: 'missing identity' });
+    return;
+  }
+  await shell.setIdentity(data.identity);
+  const urls = Array.isArray(data.urls) ? data.urls : [];
+  const cache = await self.caches.open(shell.cacheName());
+  if (urls.length) await cache.addAll(urls);
+  source?.postMessage({ type: 'precache-done', count: urls.length, identity: shell.current() });
+}
+
+async function _identify(identity, source) {
+  try {
+    const current = await shell.setIdentity(identity);
+    source?.postMessage({ type: 'identity-done', identity: current });
+  } catch (err) {
+    source?.postMessage({ type: 'identity-done', error: err.message });
+  }
+}
+
+async function _clear(identity, source) {
+  const current = await shell.clear(String(identity || ''));
+  source?.postMessage({ type: 'clear-done', identity: current });
+}
+
+function _isShell(pathname) {
+  return pathname.endsWith('.html')
+    || pathname.endsWith('.js')
+    || pathname.endsWith('.mjs')
+    || pathname.endsWith('.css');
+}
