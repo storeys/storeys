@@ -2,7 +2,8 @@
 // back/forward re-dispatches, and the response is swapped into `response.target`
 // (or <main>) inside document.startViewTransition() when the browser has it.
 // 301/302/303 are followed as GET. 307/308 keep the method and body (the 2016
-// code typo'd this and dropped it).
+// code typo'd this and dropped it). A redirect whose Location is cross-origin
+// or not http(s) is handed to the browser; only a same-origin hop stays here.
 //
 // A hash that matches ROOT_HASHCONF is a fragment route: the page stays, and
 // the fragment view swaps its own target. A hash that does not match stays an
@@ -54,6 +55,10 @@ export class Browser {
     let hopBody = body;
     let hint = target;
     for (let hops = 0; ; hops += 1) {
+      if (!_isAppUrl(current, view.location.origin)) {
+        view.location.assign(current.href);
+        return null;
+      }
       const request = new HttpRequest({
         method: hopMethod,
         path: current.pathname,
@@ -71,6 +76,10 @@ export class Browser {
         if (hops >= this.maxRedirects) throw new Error(`Too many redirects from ${url}`);
         if (!hop.location) throw new Error('Redirect had no Location header');
         current = new URL(hop.location, current);
+        if (!_isAppUrl(current, view.location.origin)) {
+          view.location.assign(current.href);
+          return response;
+        }
         hopMethod = hop.method;
         hopBody = hop.body;
         hint = null;

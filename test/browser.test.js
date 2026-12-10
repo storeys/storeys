@@ -199,8 +199,10 @@ describe('clicks and submits the browser should keep', { concurrency: false }, (
   });
 });
 
-function createPage() {
+function createPage(options = {}) {
   const seen = [];
+  const assigned = [];
+  const historyUrls = [];
   const listeners = new Map();
   const location = {
     href: 'https://app.test/receipts/',
@@ -208,10 +210,11 @@ function createPage() {
     pathname: '/receipts/',
     search: '',
     hash: '',
-    assign(url) { this.assigned = String(url); },
+    assign(url) { assigned.push(String(url)); },
   };
   const history = {
     pushState(_state, _title, url) {
+      historyUrls.push(String(url));
       const next = new URL(url, location.href);
       location.href = next.href;
       location.pathname = next.pathname;
@@ -241,23 +244,38 @@ function createPage() {
   const handler = {
     hashResolver: null,
     handle(request) {
-      seen.push({
+      const row = {
         method: request.method,
         path: request.path,
         query: request.GET.toString(),
         post: request.POST instanceof URLSearchParams ? request.POST.toString() : '',
-      });
+      };
+      seen.push(row);
+      if (options.handle) return options.handle(request, row);
       return { status: 204, headers: new Headers(), target: null, unresolved: false };
     },
     handleHash() { return null; },
   };
-  new Browser(handler, { root }).listen();
+  const browserOptions = { root };
+  if (options.maxRedirects != null) browserOptions.maxRedirects = options.maxRedirects;
+  const browser = new Browser(handler, browserOptions).listen();
   return {
     seen,
+    assigned,
+    historyUrls,
+    browser,
     dispatch(type, event) {
       for (const fn of listeners.get(type) || []) fn(event);
     },
   };
+}
+
+function redirectTo(location, status = 302) {
+  return { status, headers: new Headers({ Location: location }), target: null, unresolved: false, content: '' };
+}
+
+function empty() {
+  return { status: 204, headers: new Headers(), target: null, unresolved: false };
 }
 
 function element(tag, attrs = {}) {
@@ -315,6 +333,94 @@ function assertNative(event, seen, label) {
   assert.equal(event.defaultPrevented, false, label);
   assert.deepEqual(seen, [], label);
 }
+
+test('redirects stay local only while the Location is same-origin http(s)', async () => {
+  const local = createPage({
+    handle(request) {
+      if (request.path === '/start/') return redirectTo('/mid/');
+      if (request.path === '/mid/') return empty();
+      return empty();
+    },
+  });
+  await local.browser.go('/start/', { method: 'POST', body: 'a=1' });
+  assert.deepEqual(local.seen.map((row) => `${row.method} ${row.path}`), ['POST /start/', 'GET /mid/']);
+  assert.deepEqual(local.assigned, []);
+
+  const absolute = createPage({
+    handle(request) {
+      if (request.path === '/start/') return redirectTo('https://app.test/next/');
+      return empty();
+    },
+  });
+  await absolute.browser.go('/start/');
+  assert.deepEqual(absolute.seen.map((row) => row.path), ['/start/', '/next/']);
+  assert.deepEqual(absolute.assigned, []);
+
+  const relative = createPage({
+    handle(request) {
+      if (request.path === '/a/b/') return redirectTo('c');
+      return empty();
+    },
+  });
+  await relative.browser.go('/a/b/');
+  assert.deepEqual(relative.seen.map((row) => row.path), ['/a/b/', '/a/b/c']);
+
+  const kept = createPage({
+    handle(request) {
+      if (request.path === '/start/') return redirectTo('/next/', 307);
+      return empty();
+    },
+  });
+  await kept.browser.go('/start/', { method: 'POST', body: 'a=1' });
+  assert.deepEqual(kept.seen.map((row) => `${row.method} ${row.path}`), ['POST /start/', 'POST /next/']);
+
+  for (const location of [
+    'https://evil.example/out',
+    'http://app.test/next/',
+    '//evil.example/out',
+    'mailto:ada@example.com',
+    'javascript:alert(1)',
+    'data:text/html,hi',
+  ]) {
+    const page = createPage({
+      handle() { return redirectTo(location); },
+    });
+    await page.browser.go('/start/');
+    assert.deepEqual(page.seen.map((row) => row.path), ['/start/'], location);
+    assert.equal(page.historyUrls.length, 0, location);
+    const expected = new URL(location, 'https://app.test/receipts/').href;
+    assert.deepEqual(page.assigned, [expected], location);
+  }
+
+  const chain = createPage({
+    handle(request) {
+      if (request.path === '/start/') return redirectTo('/mid/');
+      if (request.path === '/mid/') return redirectTo('https://evil.example/bounce');
+      if (request.path === '/bounce' || request.path === '/home/') return redirectTo('/home/');
+      return empty();
+    },
+  });
+  await chain.browser.go('/start/');
+  assert.deepEqual(chain.seen.map((row) => row.path), ['/start/', '/mid/']);
+  assert.deepEqual(chain.assigned, ['https://evil.example/bounce']);
+  assert.equal(chain.historyUrls.length, 0);
+
+  const direct = createPage();
+  await direct.browser.go('https://evil.example/direct');
+  await direct.browser.go('//cdn.example/app.js');
+  assert.deepEqual(direct.seen, []);
+  assert.deepEqual(direct.assigned, ['https://evil.example/direct', 'https://cdn.example/app.js']);
+
+  let hops = 0;
+  const loop = createPage({
+    maxRedirects: 2,
+    handle() {
+      hops += 1;
+      return redirectTo(`/r/${hops}/`);
+    },
+  });
+  await assert.rejects(loop.browser.go('/r/0/'), /Too many redirects/);
+});
 
 function assertHandled(event, seen, expected, label) {
   assert.equal(event.defaultPrevented, true, label);
