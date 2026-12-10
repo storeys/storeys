@@ -13,7 +13,8 @@
 // with location.assign. A click or submit is handled here only when the
 // resolved URL is same-origin http(s), nothing has marked data-server, the
 // browsing-context target is empty or _self, and (for a submit) the method is
-// GET or POST. The submitter's formaction, formmethod, and formtarget win.
+// GET or POST. The submitter's formaction, formmethod, formenctype, and
+// formtarget win. The clicked submitter's name and value are included.
 // Everything else, including a cross-origin action, is left to the browser so
 // the real request still happens. The client never treats that as optional security.
 
@@ -133,14 +134,15 @@ export class Browser {
     if (form.hasAttribute('data-server') || submitter?.hasAttribute?.('data-server')) return;
     const action = _submitterAttr(submitter, 'formaction', form.getAttribute('action'));
     const method = _navigationMethod(_submitterAttr(submitter, 'formmethod', form.getAttribute('method')));
+    const enctype = _enctype(_submitterAttr(submitter, 'formenctype', form.getAttribute('enctype')));
     const browsingTarget = _submitterAttr(submitter, 'formtarget', form.getAttribute('target'));
     if (!_isSelfTarget(browsingTarget) || (method !== 'GET' && method !== 'POST')) return;
     const url = _resolveUrl(action, this._baseUrl());
     if (!_isAppUrl(url, this._view().location.origin)) return;
     event.preventDefault();
-    const data = new FormData(form);
+    const data = _formData(form, submitter);
     const hasFile = [...data.values()].some((value) => typeof File !== 'undefined' && value instanceof File && value.size > 0);
-    const body = hasFile ? data : new URLSearchParams(data);
+    const body = _formBody(data, enctype, hasFile);
     const target = form.getAttribute('data-target');
     if (method === 'GET') {
       url.search = body.toString();
@@ -280,4 +282,75 @@ function _navigationMethod(raw) {
 function _submitterAttr(submitter, name, fallback) {
   if (submitter?.hasAttribute?.(name)) return submitter.getAttribute(name);
   return fallback;
+}
+
+function _enctype(raw) {
+  return String(raw || 'application/x-www-form-urlencoded').trim().toLowerCase();
+}
+
+function _formBody(data, enctype, hasFile) {
+  if (hasFile || enctype === 'multipart/form-data') return data;
+  if (enctype === 'text/plain') {
+    return [...data.entries()].map(([key, value]) => `${key}=${value}`).join('\r\n');
+  }
+  return new URLSearchParams(data);
+}
+
+function _formData(form, submitter) {
+  if (!submitter) return new FormData(form);
+  if (_formDataAcceptsSubmitter()) {
+    try {
+      return new FormData(form, submitter);
+    } catch {
+      // The runtime FormData does not take a submitter. Fall through.
+    }
+  }
+  const data = new FormData(form);
+  _appendSubmitter(data, submitter);
+  return data;
+}
+
+let _submitterSupported;
+
+function _formDataAcceptsSubmitter() {
+  if (_submitterSupported != null) return _submitterSupported;
+  const document = globalThis.document;
+  if (!document?.createElement) {
+    _submitterSupported = false;
+    return false;
+  }
+  try {
+    const form = document.createElement('form');
+    const button = document.createElement('button');
+    button.name = 'storeys_probe';
+    button.value = '1';
+    form.append(button);
+    const data = new FormData(form, button);
+    _submitterSupported = data.get('storeys_probe') === '1';
+  } catch {
+    _submitterSupported = false;
+  }
+  return _submitterSupported;
+}
+
+function _appendSubmitter(data, submitter) {
+  const name = _controlAttr(submitter, 'name');
+  if (!name) return;
+  if (_controlAttr(submitter, 'type').toLowerCase() === 'image') {
+    data.append(`${name}.x`, _coordinate(submitter, 'x'));
+    data.append(`${name}.y`, _coordinate(submitter, 'y'));
+    return;
+  }
+  data.append(name, _controlAttr(submitter, 'value'));
+}
+
+function _controlAttr(control, name) {
+  if (control?.hasAttribute?.(name)) return control.getAttribute(name) ?? '';
+  if (control && control[name] != null && typeof control[name] !== 'function') return String(control[name]);
+  return '';
+}
+
+function _coordinate(control, axis) {
+  const value = _controlAttr(control, axis);
+  return value === '' ? '0' : value;
 }

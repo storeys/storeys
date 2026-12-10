@@ -197,6 +197,122 @@ describe('clicks and submits the browser should keep', { concurrency: false }, (
     cancelledLink.dispatch('click', cancelledClick);
     assert.deepEqual(cancelledLink.seen, [], 'cancelled click');
   });
+
+  test('the clicked submitter is included, and its overrides are honored', () => {
+    const fields = [{ name: 'memo', value: 'latte' }];
+
+    const named = createPage();
+    const namedForm = element('form', { action: '/receipts/', method: 'post' });
+    namedForm.controls = fields;
+    named.dispatch('submit', submit(namedForm, { submitter: element('button', { name: 'action', value: 'save' }) }));
+    assert.equal(named.seen[0].kind, 'urlencoded');
+    assert.equal(named.seen[0].post, 'memo=latte&action=save');
+
+    const input = createPage();
+    const inputForm = element('form', { action: '/receipts/', method: 'post' });
+    inputForm.controls = fields;
+    input.dispatch('submit', submit(inputForm, { submitter: element('input', { type: 'submit', name: 'go', value: 'Send' }) }));
+    assert.equal(input.seen[0].post, 'memo=latte&go=Send');
+
+    const image = createPage();
+    const imageForm = element('form', { action: '/receipts/', method: 'get' });
+    imageForm.controls = fields;
+    const spot = element('input', { type: 'image', name: 'spot' });
+    spot.x = 3;
+    spot.y = 4;
+    image.dispatch('submit', submit(imageForm, { submitter: spot }));
+    assert.equal(image.seen[0].method, 'GET');
+    assert.equal(image.seen[0].query, 'memo=latte&spot.x=3&spot.y=4');
+
+    const unnamed = createPage();
+    const unnamedForm = element('form', { action: '/receipts/', method: 'post' });
+    unnamedForm.controls = fields;
+    unnamed.dispatch('submit', submit(unnamedForm, { submitter: element('button', { value: 'Save' }) }));
+    assert.equal(unnamed.seen[0].post, 'memo=latte');
+
+    const many = createPage();
+    const manyForm = element('form', { action: '/receipts/', method: 'post' });
+    manyForm.controls = fields;
+    const save = element('button', { name: 'action', value: 'save' });
+    const remove = element('button', { name: 'action', value: 'delete' });
+    many.dispatch('submit', submit(manyForm, { submitter: save }));
+    assert.equal(many.seen[0].post, 'memo=latte&action=save');
+    assert.equal(many.seen[0].post.includes('delete'), false);
+    assert.ok(remove);
+
+    const getting = createPage();
+    const getForm = element('form', { action: '/search/', method: 'get' });
+    getForm.controls = fields;
+    getting.dispatch('submit', submit(getForm, { submitter: element('button', { name: 'action', value: 'save' }) }));
+    assert.equal(getting.seen[0].query, 'memo=latte&action=save');
+    assert.equal(getting.seen[0].post, '');
+
+    const requested = createPage();
+    const requestedForm = element('form', { action: '/receipts/', method: 'post' });
+    requestedForm.controls = fields;
+    requested.dispatch('submit', submit(requestedForm, {
+      submitter: element('button', { name: 'action', value: 'save' }),
+    }));
+    assert.equal(requested.seen[0].post, 'memo=latte&action=save');
+
+    const entered = createPage();
+    const enteredForm = element('form', { action: '/receipts/', method: 'post' });
+    enteredForm.controls = fields;
+    entered.dispatch('submit', submit(enteredForm));
+    assert.equal(entered.seen[0].post, 'memo=latte');
+
+    const typed = createPage();
+    const typedForm = element('form', { action: '/receipts/', method: 'post', enctype: 'multipart/form-data' });
+    typedForm.controls = fields;
+    typed.dispatch('submit', submit(typedForm, {
+      submitter: element('button', { name: 'action', value: 'save', formenctype: 'application/x-www-form-urlencoded' }),
+    }));
+    assert.equal(typed.seen[0].kind, 'urlencoded');
+    assert.equal(typed.seen[0].post, 'memo=latte&action=save');
+
+    const parts = createPage();
+    const partsForm = element('form', { action: '/receipts/', method: 'post' });
+    partsForm.controls = fields;
+    parts.dispatch('submit', submit(partsForm, {
+      submitter: element('button', { name: 'action', value: 'save', formenctype: 'multipart/form-data' }),
+    }));
+    assert.equal(parts.seen[0].kind, 'multipart');
+    assert.equal(parts.seen[0].post, 'memo=latte&action=save');
+
+    const plain = createPage();
+    const plainForm = element('form', { action: '/receipts/', method: 'post' });
+    plainForm.controls = fields;
+    plain.dispatch('submit', submit(plainForm, {
+      submitter: element('button', { name: 'action', value: 'save', formenctype: 'text/plain' }),
+    }));
+    assert.match(decodeURIComponent(plain.seen[0].post), /memo=latte\r\naction=save/);
+
+    const overridden = createPage();
+    const overriddenForm = element('form', { action: 'https://evil.example/take', method: 'get' });
+    overriddenForm.controls = fields;
+    overridden.dispatch('submit', submit(overriddenForm, {
+      submitter: element('button', { name: 'action', value: 'save', formaction: '/saved/', formmethod: 'post' }),
+    }));
+    assert.equal(overridden.seen[0].method, 'POST');
+    assert.equal(overridden.seen[0].path, '/saved/');
+    assert.equal(overridden.seen[0].post, 'memo=latte&action=save');
+
+    const blank = createPage();
+    const blankForm = element('form', { action: '/receipts/', method: 'post' });
+    const blankEvent = submit(blankForm, {
+      submitter: element('button', { name: 'action', value: 'save', formtarget: '_blank' }),
+    });
+    blank.dispatch('submit', blankEvent);
+    assertNative(blankEvent, blank.seen, 'formtarget');
+
+    const remote = createPage();
+    const remoteForm = element('form', { action: '/receipts/', method: 'post' });
+    const remoteEvent = submit(remoteForm, {
+      submitter: element('button', { name: 'action', value: 'save', formaction: 'https://evil.example/take' }),
+    });
+    remote.dispatch('submit', remoteEvent);
+    assertNative(remoteEvent, remote.seen, 'formaction cross-origin');
+  });
 });
 
 function createPage(options = {}) {
@@ -248,7 +364,8 @@ function createPage(options = {}) {
         method: request.method,
         path: request.path,
         query: request.GET.toString(),
-        post: request.POST instanceof URLSearchParams ? request.POST.toString() : '',
+        post: _posted(request.POST),
+        kind: _bodyKind(request.POST),
       };
       seen.push(row);
       if (options.handle) return options.handle(request, row);
@@ -268,6 +385,20 @@ function createPage(options = {}) {
       for (const fn of listeners.get(type) || []) fn(event);
     },
   };
+}
+
+function _bodyKind(body) {
+  if (typeof FormData !== 'undefined' && body instanceof FormData) return 'multipart';
+  if (body instanceof URLSearchParams) return 'urlencoded';
+  return typeof body;
+}
+
+function _posted(body) {
+  if (typeof FormData !== 'undefined' && body instanceof FormData) {
+    return [...body.entries()].map(([key, value]) => `${key}=${value}`).join('&');
+  }
+  if (body instanceof URLSearchParams) return body.toString();
+  return body == null ? '' : String(body);
 }
 
 function redirectTo(location, status = 302) {
@@ -424,5 +555,6 @@ test('redirects stay local only while the Location is same-origin http(s)', asyn
 
 function assertHandled(event, seen, expected, label) {
   assert.equal(event.defaultPrevented, true, label);
-  assert.deepEqual(seen, [expected], label);
+  const actual = seen.map(({ kind, ...row }) => row);
+  assert.deepEqual(actual, [expected], label);
 }
