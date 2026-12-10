@@ -228,7 +228,7 @@ async function runPage(devtoolsPort, pagePort) {
   if (!text.includes('ready')) return `${text}\n${logs.join('\n')}`;
 
   const shellNames = await evaluate('caches.keys()');
-  if (!shellNames.includes('storeys-shell-v1:ada')) {
+  if (!shellNames.includes('storeys-shell:default:v1:ada')) {
     return `${text}\nshell caches ${JSON.stringify(shellNames)}\n${logs.join('\n')}`;
   }
   const idb = await evaluate(identityMatrix);
@@ -289,7 +289,7 @@ async function runPage(devtoolsPort, pagePort) {
     }
     await window.__storeys.clear();
     const names = await caches.keys();
-    const cleared = names.includes('storeys-shell-v1:ada') ? 'still-ada' : 'shell cleared';
+    const cleared = names.includes('storeys-shell:default:v1:ada') ? 'still-ada' : 'shell cleared';
     const after = createShell({
       caches,
       fetchImpl: async () => new Response('cleared-network', { status: 200 }),

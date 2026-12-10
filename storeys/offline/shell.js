@@ -6,12 +6,49 @@
 // and cache.keys). `fetchImpl` performs the network request when that
 // client's cache misses, or when the client has no identity.
 
-export const SHELL_META_CACHE = 'storeys-shell-meta';
+export const DEFAULT_NAMESPACE = 'default';
 export const SHELL_IDENTITY_URL = 'https://storeys.local/active-identity';
 export const CLIENT_IDENTITY_PREFIX = 'https://storeys.local/client/';
 
-export function shellCacheName(identity) {
-  return `storeys-shell-v1:${identity}`;
+// `namespace` is the app on this origin. Every cache name starts with
+// `storeys-shell:<namespace>:`. Omitted means `default`. A value that is not
+// lowercase letters, digits, and hyphens is rejected.
+export function namespaceName(namespace) {
+  if (namespace == null) return DEFAULT_NAMESPACE;
+  const value = String(namespace);
+  if (!/^[a-z0-9-]+$/.test(value)) throw new TypeError('Invalid shell namespace');
+  return value;
+}
+
+export function shellPrefix(namespace) {
+  return `storeys-shell:${namespaceName(namespace)}:`;
+}
+
+export function shellCacheName(identity, namespace) {
+  return `${shellPrefix(namespace)}v1:${identity}`;
+}
+
+export function shellMetaCache(namespace) {
+  return `${shellPrefix(namespace)}meta`;
+}
+
+export const SHELL_META_CACHE = shellMetaCache();
+
+export async function purgeOldShellCaches(caches, namespace) {
+  const prefix = shellPrefix(namespace);
+  const current = `${prefix}v1:`;
+  const meta = shellMetaCache(namespace);
+  if (typeof caches.keys !== 'function') return [];
+  const names = await caches.keys();
+  const removed = [];
+  for (const name of names) {
+    const label = typeof name === 'string' ? name : name?.name;
+    if (!label || !label.startsWith(prefix)) continue;
+    if (label === meta || label.startsWith(current)) continue;
+    await caches.delete(label);
+    removed.push(label);
+  }
+  return removed;
 }
 
 export function clientIdentityUrl(clientId) {
@@ -30,9 +67,11 @@ export function fetchClientId(event) {
   return { id: resultingClientId, replaces: replacesClientId };
 }
 
-export function createShell({ caches, fetchImpl }) {
+export function createShell({ caches, fetchImpl, namespace } = {}) {
   if (!caches) throw new TypeError('createShell needs caches');
   if (typeof fetchImpl !== 'function') throw new TypeError('createShell needs fetchImpl');
+  const ns = namespaceName(namespace);
+  const metaCache = shellMetaCache(ns);
 
   const memory = new Map();
   const generations = new Map();
@@ -53,7 +92,7 @@ export function createShell({ caches, fetchImpl }) {
 
   function cacheName(clientId) {
     const identity = current(clientId);
-    return identity ? shellCacheName(identity) : '';
+    return identity ? shellCacheName(identity, ns) : '';
   }
 
   async function setIdentity(clientId, identity) {
@@ -61,8 +100,8 @@ export function createShell({ caches, fetchImpl }) {
     const value = _requireIdentity(identity);
     const ticket = _bump(id);
     memory.set(id, value);
-    await _writeClient(caches, id, value);
-    if (ticket !== _generation(id)) await _writeClient(caches, id, memory.get(id) || '');
+    await _writeClient(caches, id, value, metaCache);
+    if (ticket !== _generation(id)) await _writeClient(caches, id, memory.get(id) || '', metaCache);
     return memory.get(id) || '';
   }
 
@@ -84,9 +123,9 @@ export function createShell({ caches, fetchImpl }) {
     const bound = memory.get(id) || '';
     if (!target || bound === target) {
       memory.delete(id);
-      await _writeClient(caches, id, '');
+      await _writeClient(caches, id, '', metaCache);
     }
-    if (ticket !== _generation(id)) await _writeClient(caches, id, memory.get(id) || '');
+    if (ticket !== _generation(id)) await _writeClient(caches, id, memory.get(id) || '', metaCache);
     if (target) await _dropCacheIfUnused(target);
     return memory.get(id) || '';
   }
@@ -95,7 +134,7 @@ export function createShell({ caches, fetchImpl }) {
     await start();
     const identity = clientId ? (memory.get(clientId) || '') : '';
     if (!identity) return fetchImpl(request);
-    const cache = await caches.open(shellCacheName(identity));
+    const cache = await caches.open(shellCacheName(identity, ns));
     const hit = await cache.match(request);
     if (hit) return hit;
     const response = await fetchImpl(request);
@@ -114,8 +153,9 @@ export function createShell({ caches, fetchImpl }) {
   }
 
   async function _restore() {
+    await purgeOldShellCaches(caches, ns);
     const snapshot = new Map(generations);
-    const cache = await caches.open(SHELL_META_CACHE);
+    const cache = await caches.open(metaCache);
     await cache.delete(SHELL_IDENTITY_URL);
     const stored = await _readClients(cache);
     for (const [clientId, raw] of stored) {
@@ -123,9 +163,9 @@ export function createShell({ caches, fetchImpl }) {
       const valid = _validStored(raw);
       if (!valid) {
         memory.delete(clientId);
-        if (raw) await _writeClient(caches, clientId, '');
+        if (raw) await _writeClient(caches, clientId, '', metaCache);
         if (_generation(clientId) !== (snapshot.get(clientId) || 0)) {
-          await _writeClient(caches, clientId, memory.get(clientId) || '');
+          await _writeClient(caches, clientId, memory.get(clientId) || '', metaCache);
         }
         continue;
       }
@@ -137,7 +177,7 @@ export function createShell({ caches, fetchImpl }) {
     for (const value of memory.values()) {
       if (value === identity) return;
     }
-    await caches.delete(shellCacheName(identity));
+    await caches.delete(shellCacheName(identity, ns));
   }
 
   return { start, current, clients, cacheName, setIdentity, adopt, clear, handleFetch };
@@ -158,8 +198,8 @@ async function _readClients(cache) {
   return entries;
 }
 
-async function _writeClient(caches, clientId, value) {
-  const cache = await caches.open(SHELL_META_CACHE);
+async function _writeClient(caches, clientId, value, metaCache = SHELL_META_CACHE) {
+  const cache = await caches.open(metaCache);
   const url = clientIdentityUrl(clientId);
   if (!value) {
     await cache.delete(url);

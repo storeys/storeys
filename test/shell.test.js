@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { registerCache } from '../storeys/offline/register.js';
 import {
   CLIENT_IDENTITY_PREFIX,
   createShell,
   fetchClientId,
+  purgeOldShellCaches,
   SHELL_IDENTITY_URL,
   SHELL_META_CACHE,
   shellCacheName,
+  shellMetaCache,
 } from '../storeys/offline/shell.js';
 
 const PAGE = 'https://app.test/example/offline.html';
@@ -283,6 +286,43 @@ test('overlapping writes to one client keep the later identity, and two clients 
   assert.equal(shell.current(GRACE), 'ada');
   assert.equal(await readClient(caches, ADA), 'grace');
   assert.equal(await readClient(caches, GRACE), 'ada');
+});
+
+test('shell cache namespaces stay apart, and an invalid namespace is rejected', async () => {
+  assert.equal(shellCacheName('ada'), 'storeys-shell:default:v1:ada');
+  assert.equal(shellMetaCache(), 'storeys-shell:default:meta');
+  const caches = createMemoryCaches();
+  const app = createShell({
+    caches,
+    namespace: 'abapanda',
+    fetchImpl: async () => new Response('net', { status: 200 }),
+  });
+  const other = createShell({
+    caches,
+    namespace: 'abapanda-x',
+    fetchImpl: async () => new Response('net', { status: 200 }),
+  });
+  await app.setIdentity('tab', 'ada');
+  await other.setIdentity('tab', 'grace');
+  await (await caches.open(shellCacheName('ada', 'abapanda'))).put(PAGE, new Response('ada-page'));
+  await (await caches.open(shellCacheName('grace', 'abapanda-x'))).put(PAGE, new Response('grace-page'));
+  await caches.open('storeys-shell:abapanda:v0:ada');
+  await caches.open('storeys-shell:abapanda-x:v0:ada');
+  const removed = await purgeOldShellCaches(caches, 'abapanda');
+  assert.deepEqual(removed, ['storeys-shell:abapanda:v0:ada']);
+  assert.ok(caches.bucket(shellCacheName('ada', 'abapanda')));
+  assert.ok(caches.bucket(shellCacheName('grace', 'abapanda-x')));
+  assert.ok(caches.bucket('storeys-shell:abapanda-x:v0:ada'));
+  assert.equal(caches.bucket('storeys-shell:abapanda:v0:ada'), undefined);
+  assert.equal(await (await app.handleFetch(PAGE, 'tab')).text(), 'ada-page');
+  assert.equal(await (await other.handleFetch(PAGE, 'tab')).text(), 'grace-page');
+  await app.clear('tab', 'ada');
+  assert.equal(caches.bucket(shellCacheName('ada', 'abapanda')), undefined);
+  assert.equal(await (await other.handleFetch(PAGE, 'tab')).text(), 'grace-page');
+  for (const bad of ['Abapanda', 'aba_panda', 'abapanda!', 'a b', '']) {
+    assert.throws(() => createShell({ caches, fetchImpl: async () => new Response('x'), namespace: bad }), /namespace/);
+    await assert.rejects(registerCache({ script: '/sw.js', identity: 'ada', namespace: bad }), /namespace/);
+  }
 });
 
 test('a corrupt stored identity is erased and a legacy global identity is not applied', async () => {

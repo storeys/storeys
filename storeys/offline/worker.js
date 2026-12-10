@@ -8,11 +8,14 @@
 // GET requests for .html, .js, .mjs, and .css are cache-first, then network.
 // API calls are left to the page.
 
-import { createShell, fetchClientId } from './shell.js';
+import { createShell, fetchClientId, namespaceName } from './shell.js';
+
+const namespace = namespaceName(new URL(self.location.href).searchParams.get('namespace'));
 
 const shell = createShell({
   caches: self.caches,
   fetchImpl: (request) => fetch(request),
+  namespace,
 });
 
 self.addEventListener('install', (event) => {

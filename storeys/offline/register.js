@@ -7,14 +7,18 @@
 // Service-Worker-Allowed.
 
 import { identityKey } from './identity.js';
+import { namespaceName } from './shell.js';
 
-export async function registerCache({ script, scope, urls = [], identity } = {}) {
+export async function registerCache({ script, scope, urls = [], identity, namespace } = {}) {
   const id = identityKey(identity);
+  const ns = namespaceName(namespace);
   if (typeof navigator === 'undefined' || !navigator.serviceWorker) return null;
   const controlled = _whenControlled();
   const options = { type: 'module' };
   if (scope) options.scope = scope;
-  await navigator.serviceWorker.register(script, options);
+  const scriptUrl = new URL(script, globalThis.location.href);
+  if (namespace != null) scriptUrl.searchParams.set('namespace', ns);
+  await navigator.serviceWorker.register(scriptUrl.href, options);
   const worker = await controlled;
   const done = await _post(worker, { type: 'precache', urls, identity: id }, 'precache-done');
   if (done.error) throw new TypeError(done.error);
