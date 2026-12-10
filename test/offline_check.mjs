@@ -265,9 +265,6 @@ async function runPage(devtoolsPort, pagePort) {
     const { createShell } = await import('/storeys/offline/shell.js');
     const waiting = (await window.__storeys.queue()).length;
     const line = 'synced ' + waiting + ' online=' + window.__storeys.online();
-    const meta = await caches.open('storeys-shell-meta');
-    const persistedHit = await meta.match('https://storeys.local/active-identity');
-    const persistedId = persistedHit ? await persistedHit.text() : '';
     let fetches = 0;
     const restarted = createShell({
       caches,
@@ -277,14 +274,15 @@ async function runPage(devtoolsPort, pagePort) {
       },
     });
     await restarted.start();
+    const bound = restarted.clients().find((entry) => entry.identity === 'ada');
     const page = new URL('/example/offline.html', location.href).href;
     let restartOffline = 'restart offline failed';
     try {
-      const hit = await restarted.handleFetch(new Request(page));
-      if (persistedId === 'ada' && restarted.current() === 'ada' && hit.ok && fetches === 0) {
+      const hit = bound ? await restarted.handleFetch(new Request(page), bound.id) : null;
+      if (bound && hit && hit.ok && fetches === 0) {
         restartOffline = 'restart offline';
       } else {
-        restartOffline = 'restart offline failed ' + persistedId + ' ' + restarted.current() + ' ' + fetches + ' ' + hit.status;
+        restartOffline = 'restart offline failed ' + (bound && bound.id) + ' ' + fetches + ' ' + (hit && hit.status);
       }
     } catch (err) {
       restartOffline = 'restart offline failed ' + err.message;
@@ -297,10 +295,11 @@ async function runPage(devtoolsPort, pagePort) {
       fetchImpl: async () => new Response('cleared-network', { status: 200 }),
     });
     await after.start();
-    const afterBody = await (await after.handleFetch(new Request(page))).text();
-    const restartClear = after.current() === '' && afterBody === 'cleared-network'
+    const stillAda = after.clients().some((entry) => entry.identity === 'ada');
+    const afterBody = await (await after.handleFetch(new Request(page), bound ? bound.id : '')).text();
+    const restartClear = !stillAda && afterBody === 'cleared-network'
       ? 'restart clear'
-      : 'restart clear failed ' + after.current() + ' ' + afterBody.slice(0, 40);
+      : 'restart clear failed ' + stillAda + ' ' + afterBody.slice(0, 40);
     document.getElementById('selftest').textContent += '\\n' + line + '\\n' + restartOffline + '\\n' + cleared + '\\n' + restartClear;
     return document.getElementById('selftest').textContent;
   })()`);
