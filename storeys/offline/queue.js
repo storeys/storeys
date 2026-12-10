@@ -2,9 +2,11 @@
 // or a desktop file store). Replay sends each entry, then drops it. A failure
 // leaves that entry and everything after it for the next reconnect.
 //
-// Every read-modify-write and every delete of this key runs on one chain per
-// store and key, shared by every WriteQueue that uses them. Two enqueues, or
-// an enqueue overlapping remove or clear, cannot drop an item.
+// IndexedDbStore performs each mutation in one database transaction, so two
+// tabs (two store objects, one database name) cannot drop an append. Any other
+// store is serialized on a chain keyed by that object and queue key. That
+// chain covers one object in one realm. A desktop store shared by processes
+// implements enqueueItem, listItems, removeItem, and clearItems itself.
 
 export class WriteQueue {
   constructor(store, { key = 'storeys:outbox' } = {}) {
@@ -15,16 +17,17 @@ export class WriteQueue {
 
   enqueue({ method = 'POST', path, body = null, identity = null } = {}) {
     if (!path) throw new TypeError('WriteQueue.enqueue needs a path');
+    const item = {
+      id: crypto.randomUUID(),
+      method: String(method).toUpperCase(),
+      path,
+      body,
+      identity,
+      createdAt: Date.now(),
+    };
+    if (_isAtomic(this.store)) return this.store.enqueueItem(this.key, item);
     return _exclusive(this.store, this.key, async () => {
-      const items = await this.list();
-      const item = {
-        id: crypto.randomUUID(),
-        method: String(method).toUpperCase(),
-        path,
-        body,
-        identity,
-        createdAt: Date.now(),
-      };
+      const items = await this._array();
       items.push(item);
       await this.store.set(this.key, items);
       return item;
@@ -32,18 +35,20 @@ export class WriteQueue {
   }
 
   async list() {
-    const items = await this.store.get(this.key);
-    return Array.isArray(items) ? items : [];
+    if (_isAtomic(this.store)) return this.store.listItems(this.key);
+    return this._array();
   }
 
   remove(id) {
+    if (_isAtomic(this.store)) return this.store.removeItem(this.key, id);
     return _exclusive(this.store, this.key, async () => {
-      const items = (await this.list()).filter((item) => item.id !== id);
+      const items = (await this._array()).filter((item) => item.id !== id);
       await this.store.set(this.key, items);
     });
   }
 
   clear() {
+    if (_isAtomic(this.store)) return this.store.clearItems(this.key);
     return _exclusive(this.store, this.key, () => this.store.delete(this.key));
   }
 
@@ -57,6 +62,18 @@ export class WriteQueue {
     }
     return sent;
   }
+
+  async _array() {
+    const items = await this.store.get(this.key);
+    return Array.isArray(items) ? items : [];
+  }
+}
+
+function _isAtomic(store) {
+  return typeof store.enqueueItem === 'function'
+    && typeof store.listItems === 'function'
+    && typeof store.removeItem === 'function'
+    && typeof store.clearItems === 'function';
 }
 
 const _chains = new WeakMap();
