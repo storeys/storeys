@@ -313,6 +313,78 @@ describe('clicks and submits the browser should keep', { concurrency: false }, (
     remote.dispatch('submit', remoteEvent);
     assertNative(remoteEvent, remote.seen, 'formaction cross-origin');
   });
+
+  test('GET puts every successful control in the query, and POST keeps the enctype', () => {
+    const file = new File(['hi'], 'note.txt', { type: 'text/plain' });
+    for (const [enctype, where] of [
+      [null, 'form'],
+      ['application/x-www-form-urlencoded', 'form'],
+      ['multipart/form-data', 'form'],
+      ['text/plain', 'form'],
+      ['multipart/form-data', 'submitter'],
+      ['text/plain', 'submitter'],
+      ['application/x-www-form-urlencoded', 'submitter'],
+    ]) {
+      const page = createPage();
+      const attrs = { action: '/search/?old=1#section', method: 'get' };
+      if (where === 'form' && enctype) attrs.enctype = enctype;
+      const form = element('form', attrs);
+      form.controls = [
+        { name: 'memo', value: 'latte' },
+        { name: 'upload', value: file },
+      ];
+      const buttonAttrs = { name: 'action', value: 'save' };
+      if (where === 'submitter' && enctype) buttonAttrs.formenctype = enctype;
+      page.dispatch('submit', submit(form, { submitter: element('button', buttonAttrs) }));
+      assert.equal(page.seen[0].method, 'GET', enctype);
+      assert.equal(page.seen[0].path, '/search/', enctype);
+      assert.equal(page.seen[0].query, 'memo=latte&upload=note.txt&action=save', `${where} ${enctype}`);
+      assert.equal(page.seen[0].query.includes('old'), false, enctype);
+      assert.equal(page.seen[0].query.includes('section'), false, enctype);
+      assert.equal(page.seen[0].post, '', enctype);
+    }
+
+    const image = createPage();
+    const imageForm = element('form', { action: '/search/?old=1#note', method: 'get', enctype: 'multipart/form-data' });
+    imageForm.controls = [{ name: 'memo', value: 'latte' }];
+    const spot = element('input', { type: 'image', name: 'spot' });
+    spot.x = 8;
+    spot.y = 2;
+    image.dispatch('submit', submit(imageForm, { submitter: spot }));
+    assert.equal(image.seen[0].query, 'memo=latte&spot.x=8&spot.y=2');
+
+    const posted = createPage();
+    const postForm = element('form', { action: '/search/?old=1#section', method: 'post' });
+    postForm.controls = [
+      { name: 'memo', value: 'latte' },
+      { name: 'upload', value: file },
+    ];
+    posted.dispatch('submit', submit(postForm, { submitter: element('button', { name: 'action', value: 'save' }) }));
+    assert.equal(posted.seen[0].kind, 'urlencoded');
+    assert.equal(posted.seen[0].query, 'old=1');
+    assert.equal(posted.seen[0].post, 'memo=latte&upload=note.txt&action=save');
+    assert.equal(posted.seen[0].post.includes('section'), false);
+
+    const parts = createPage();
+    const partsForm = element('form', { action: '/search/?old=1#section', method: 'post' });
+    partsForm.controls = [{ name: 'memo', value: 'latte' }, { name: 'upload', value: file }];
+    parts.dispatch('submit', submit(partsForm, {
+      submitter: element('button', { name: 'action', value: 'save', formenctype: 'multipart/form-data' }),
+    }));
+    assert.equal(parts.seen[0].kind, 'multipart');
+    assert.equal(parts.seen[0].query, 'old=1');
+    assert.match(parts.seen[0].post, /memo=latte/);
+    assert.match(parts.seen[0].post, /action=save/);
+    assert.match(parts.seen[0].post, /upload=/);
+
+    const plain = createPage();
+    const plainForm = element('form', { action: '/search/?old=1#section', method: 'post', enctype: 'multipart/form-data' });
+    plainForm.controls = [{ name: 'memo', value: 'latte' }, { name: 'upload', value: file }];
+    plain.dispatch('submit', submit(plainForm, {
+      submitter: element('button', { name: 'action', value: 'save', formenctype: 'text/plain' }),
+    }));
+    assert.match(decodeURIComponent(plain.seen[0].post), /memo=latte\r\nupload=note.txt\r\naction=save/);
+  });
 });
 
 function createPage(options = {}) {

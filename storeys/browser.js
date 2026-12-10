@@ -141,15 +141,14 @@ export class Browser {
     if (!_isAppUrl(url, this._view().location.origin)) return;
     event.preventDefault();
     const data = _formData(form, submitter);
-    const hasFile = [...data.values()].some((value) => typeof File !== 'undefined' && value instanceof File && value.size > 0);
-    const body = _formBody(data, enctype, hasFile);
     const target = form.getAttribute('data-target');
     if (method === 'GET') {
-      url.search = body.toString();
+      url.search = _queryParams(data).toString();
+      url.hash = '';
       this.go(`${url.pathname}${url.search}`, { target });
       return;
     }
-    this.go(`${url.pathname}${url.search}`, { method, body, target });
+    this.go(`${url.pathname}${url.search}`, { method, body: _formBody(data, enctype), target });
   }
 
   _baseUrl() {
@@ -288,12 +287,23 @@ function _enctype(raw) {
   return String(raw || 'application/x-www-form-urlencoded').trim().toLowerCase();
 }
 
-function _formBody(data, enctype, hasFile) {
-  if (hasFile || enctype === 'multipart/form-data') return data;
+function _formBody(data, enctype) {
+  if (enctype === 'multipart/form-data') return data;
   if (enctype === 'text/plain') {
-    return [...data.entries()].map(([key, value]) => `${key}=${value}`).join('\r\n');
+    return [...data.entries()].map(([key, value]) => `${key}=${_entryText(value)}`).join('\r\n');
   }
-  return new URLSearchParams(data);
+  return _queryParams(data);
+}
+
+function _queryParams(data) {
+  const params = new URLSearchParams();
+  for (const [key, value] of data.entries()) params.append(key, _entryText(value));
+  return params;
+}
+
+function _entryText(value) {
+  if (typeof File !== 'undefined' && value instanceof File) return value.name;
+  return String(value);
 }
 
 function _formData(form, submitter) {
