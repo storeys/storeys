@@ -108,8 +108,8 @@ Middleware is `(getResponse, ctx) => (request) => response`. The first entry in 
 
 `browser.js` is the only module that touches the DOM.
 
-- Clicks on same-origin links are handled, except modified clicks, `download`, `target`, and `data-server`.
-- Form submits are handled the same way. `data-server` lets the browser perform a real request, which is how a write reaches Django.
+- A click is handled when every one of these holds: the resolved URL is same-origin `http:` or `https:`, there is no `download` and no `data-server`, `target` is empty or `_self`, the click is the primary button with no modifier key, and the event is not already cancelled. A cross-origin or protocol-relative `href`, `mailto:`, `javascript:`, `data:`, `target="_blank"`, a named frame, `_parent`, `_top`, a download, or a modified click stays a normal browser navigation.
+- A submit is handled on the same terms. The submitter's `formaction`, `formmethod`, and `formtarget` win over the form, and `formaction` is resolved the same way as `action`. Only GET and POST are handled. `method="dialog"` and any other method stay native. `data-server` on the form or the submitter leaves the request to the browser, which is how a write reaches Django.
 - `data-target="#main"` on a link or form sets `X-Storeys-Target` and is the swap selector when the response does not name one. The default selector is `main`.
 - `ROOT_HASHCONF` is a second URL conf matched against `location.hash` (no `#`). A hit renders that view into `response.target` and leaves the rest of the page. A miss stays an ordinary in-page anchor, so `#section` still scrolls. `{{ hashurl('note', pk=receipt.id) }}` reverses a fragment name to `#note/1/`. A fragment view has to set `target`; otherwise it would replace the page. `data-target` and hash routes work together: one is a selector on a path navigation, the other is a route in the hash.
 - Redirects are followed. 301, 302, and 303 become GET. 307 and 308 keep the method and body.

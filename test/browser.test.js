@@ -1,0 +1,322 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, test } from 'node:test';
+
+import { Browser } from '../storeys/browser.js';
+
+const RealFormData = globalThis.FormData;
+
+describe('clicks and submits the browser should keep', { concurrency: false }, () => {
+  before(() => {
+    globalThis.FormData = class extends RealFormData {
+      constructor(form) {
+        super();
+        for (const control of form?.controls || []) {
+          if (control?.name) this.append(String(control.name), control.value ?? '');
+        }
+      }
+    };
+  });
+
+  after(() => {
+    globalThis.FormData = RealFormData;
+  });
+
+  test('a same-origin form and link are handled, including target _self', () => {
+    const page = createPage();
+    const link = element('a', { href: '/receipts/1/?x=1', target: '_self' });
+    const clicked = click(nest(link, element('span')));
+    page.dispatch('click', clicked);
+    assertHandled(clicked, page.seen, { method: 'GET', path: '/receipts/1/', query: 'x=1', post: '' });
+
+    const searching = createPage();
+    const form = element('form', { action: '/search/', method: 'get', target: '_SELF' });
+    form.controls = [{ name: 'q', value: 'latte' }];
+    const submitted = submit(form);
+    searching.dispatch('submit', submitted);
+    assertHandled(submitted, searching.seen, { method: 'GET', path: '/search/', query: 'q=latte', post: '' });
+
+    const saving = createPage();
+    const post = element('form', { action: '/search/?next=1', method: 'post' });
+    post.controls = [{ name: 'q', value: 'latte' }];
+    const posted = submit(post);
+    saving.dispatch('submit', posted);
+    assertHandled(posted, saving.seen, { method: 'POST', path: '/search/', query: 'next=1', post: 'q=latte' });
+  });
+
+  test('a cross-origin or non-http action stays native', () => {
+    for (const action of [
+      'https://evil.example/take',
+      'http://app.test/receipts/',
+      '//evil.example/take',
+      'mailto:ada@example.com',
+      'javascript:alert(1)',
+      'data:text/html,hi',
+    ]) {
+      const page = createPage();
+      const form = element('form', { action, method: 'post' });
+      const event = submit(form);
+      page.dispatch('submit', event);
+      assertNative(event, page.seen, action);
+    }
+  });
+
+  test('a form target outside this page stays native', () => {
+    for (const target of ['_blank', '_parent', '_top', 'preview']) {
+      const page = createPage();
+      const form = element('form', { action: '/search/', method: 'post', target });
+      const event = submit(form);
+      page.dispatch('submit', event);
+      assertNative(event, page.seen, target);
+    }
+  });
+
+  test('the submitter formaction, formmethod, and formtarget decide the submission', () => {
+    const overridden = createPage();
+    const local = element('form', { action: '/local/', method: 'get' });
+    const remoteButton = element('button', { formaction: 'https://evil.example/take', formmethod: 'post' });
+    const remote = submit(local, { submitter: remoteButton });
+    overridden.dispatch('submit', remote);
+    assertNative(remote, overridden.seen, 'formaction cross-origin');
+
+    const protocol = createPage();
+    const protocolForm = element('form', { action: '/local/', method: 'post' });
+    const protocolButton = element('button', { formaction: '//evil.example/take' });
+    const protocolEvent = submit(protocolForm, { submitter: protocolButton });
+    protocol.dispatch('submit', protocolEvent);
+    assertNative(protocolEvent, protocol.seen, 'formaction protocol-relative');
+
+    const rescued = createPage();
+    const foreign = element('form', { action: 'https://evil.example/take', method: 'post' });
+    const localButton = element('button', { formaction: '/saved/' });
+    const localEvent = submit(foreign, { submitter: localButton });
+    rescued.dispatch('submit', localEvent);
+    assertHandled(localEvent, rescued.seen, { method: 'POST', path: '/saved/', query: '', post: '' }, 'formaction same-origin');
+
+    const relative = createPage();
+    const baseForm = element('form', { action: 'https://evil.example/take', method: 'get' });
+    const relativeButton = element('button', { formaction: 'save/', formmethod: 'post' });
+    const relativeEvent = submit(baseForm, { submitter: relativeButton });
+    relative.dispatch('submit', relativeEvent);
+    assertHandled(relativeEvent, relative.seen, { method: 'POST', path: '/receipts/save/', query: '', post: '' }, 'formaction resolved');
+
+    const blank = createPage();
+    const blankForm = element('form', { action: '/search/', method: 'post' });
+    const blankButton = element('button', { formtarget: '_blank' });
+    const blankEvent = submit(blankForm, { submitter: blankButton });
+    blank.dispatch('submit', blankEvent);
+    assertNative(blankEvent, blank.seen, 'formtarget _blank');
+
+    const dialog = createPage();
+    const dialogForm = element('form', { action: '/search/', method: 'post' });
+    const dialogButton = element('button', { formmethod: 'dialog' });
+    const dialogEvent = submit(dialogForm, { submitter: dialogButton });
+    dialog.dispatch('submit', dialogEvent);
+    assertNative(dialogEvent, dialog.seen, 'formmethod dialog');
+  });
+
+  test('dialog and other methods stay native', () => {
+    for (const method of ['dialog', 'put', 'patch', 'delete']) {
+      const page = createPage();
+      const form = element('form', { action: '/search/', method });
+      const event = submit(form);
+      page.dispatch('submit', event);
+      assertNative(event, page.seen, method);
+    }
+  });
+
+  test('a cross-origin, targeted, download, or modified link stays native', () => {
+    for (const href of [
+      'https://evil.example/out',
+      'http://app.test/receipts/1/',
+      '//cdn.example/app.js',
+      'mailto:ada@example.com',
+      'javascript:alert(1)',
+      'data:text/html,hi',
+    ]) {
+      const page = createPage();
+      const event = click(element('a', { href }));
+      page.dispatch('click', event);
+      assertNative(event, page.seen, href);
+    }
+    for (const target of ['_blank', '_parent', '_top', 'preview']) {
+      const page = createPage();
+      const event = click(element('a', { href: '/receipts/1/', target }));
+      page.dispatch('click', event);
+      assertNative(event, page.seen, target);
+    }
+    const download = createPage();
+    const downloadEvent = click(element('a', { href: '/receipts/1/', download: '' }));
+    download.dispatch('click', downloadEvent);
+    assertNative(downloadEvent, download.seen, 'download');
+
+    for (const extra of [
+      { metaKey: true },
+      { ctrlKey: true },
+      { shiftKey: true },
+      { altKey: true },
+      { button: 1 },
+      { button: 2 },
+    ]) {
+      const page = createPage();
+      const event = click(element('a', { href: '/receipts/1/' }), extra);
+      page.dispatch('click', event);
+      assertNative(event, page.seen, JSON.stringify(extra));
+    }
+
+    const hash = createPage();
+    const hashEvent = click(element('a', { href: '#section' }));
+    hash.dispatch('click', hashEvent);
+    assertNative(hashEvent, hash.seen, 'in-page hash');
+  });
+
+  test('data-server and an already cancelled event stay with the browser', () => {
+    const marked = createPage();
+    const markedEvent = submit(element('form', { action: '/search/', method: 'post', 'data-server': '' }));
+    marked.dispatch('submit', markedEvent);
+    assertNative(markedEvent, marked.seen, 'form data-server');
+
+    const button = createPage();
+    const buttonEvent = submit(element('form', { action: '/search/', method: 'post' }), {
+      submitter: element('button', { 'data-server': '' }),
+    });
+    button.dispatch('submit', buttonEvent);
+    assertNative(buttonEvent, button.seen, 'submitter data-server');
+
+    const link = createPage();
+    const linkEvent = click(element('a', { href: '/receipts/1/', 'data-server': '' }));
+    link.dispatch('click', linkEvent);
+    assertNative(linkEvent, link.seen, 'link data-server');
+
+    const cancelledForm = createPage();
+    const cancelledSubmit = submit(element('form', { action: '/search/', method: 'post' }), { defaultPrevented: true });
+    cancelledForm.dispatch('submit', cancelledSubmit);
+    assert.deepEqual(cancelledForm.seen, [], 'cancelled submit');
+
+    const cancelledLink = createPage();
+    const cancelledClick = click(element('a', { href: '/receipts/1/' }), { defaultPrevented: true });
+    cancelledLink.dispatch('click', cancelledClick);
+    assert.deepEqual(cancelledLink.seen, [], 'cancelled click');
+  });
+});
+
+function createPage() {
+  const seen = [];
+  const listeners = new Map();
+  const location = {
+    href: 'https://app.test/receipts/',
+    origin: 'https://app.test',
+    pathname: '/receipts/',
+    search: '',
+    hash: '',
+    assign(url) { this.assigned = String(url); },
+  };
+  const history = {
+    pushState(_state, _title, url) {
+      const next = new URL(url, location.href);
+      location.href = next.href;
+      location.pathname = next.pathname;
+      location.search = next.search;
+      location.hash = next.hash;
+    },
+    replaceState(...args) { this.pushState(...args); },
+  };
+  const root = {
+    nodeType: 9,
+    baseURI: location.href,
+    defaultView: null,
+    addEventListener(type, fn) {
+      const list = listeners.get(type) || [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+    querySelector() { return null; },
+    body: { replaceWith() {}, childNodes: [] },
+  };
+  root.defaultView = {
+    location,
+    history,
+    document: root,
+    addEventListener(type, fn) { root.addEventListener(type, fn); },
+  };
+  const handler = {
+    hashResolver: null,
+    handle(request) {
+      seen.push({
+        method: request.method,
+        path: request.path,
+        query: request.GET.toString(),
+        post: request.POST instanceof URLSearchParams ? request.POST.toString() : '',
+      });
+      return { status: 204, headers: new Headers(), target: null, unresolved: false };
+    },
+    handleHash() { return null; },
+  };
+  new Browser(handler, { root }).listen();
+  return {
+    seen,
+    dispatch(type, event) {
+      for (const fn of listeners.get(type) || []) fn(event);
+    },
+  };
+}
+
+function element(tag, attrs = {}) {
+  return {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    attrs: { ...attrs },
+    parentElement: null,
+    controls: [],
+    getAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(this.attrs, name) ? String(this.attrs[name]) : null;
+    },
+    hasAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(this.attrs, name);
+    },
+    closest(selector) {
+      let current = this;
+      while (current) {
+        if (selector === 'a[href]' && current.tagName === 'A' && current.hasAttribute('href')) return current;
+        current = current.parentElement;
+      }
+      return null;
+    },
+  };
+}
+
+function nest(parent, child) {
+  child.parentElement = parent;
+  return child;
+}
+
+function click(target, extra = {}) {
+  return {
+    target,
+    defaultPrevented: !!extra.defaultPrevented,
+    metaKey: !!extra.metaKey,
+    ctrlKey: !!extra.ctrlKey,
+    shiftKey: !!extra.shiftKey,
+    altKey: !!extra.altKey,
+    button: extra.button ?? 0,
+    preventDefault() { this.defaultPrevented = true; },
+  };
+}
+
+function submit(form, extra = {}) {
+  return {
+    target: form,
+    submitter: extra.submitter || null,
+    defaultPrevented: !!extra.defaultPrevented,
+    preventDefault() { this.defaultPrevented = true; },
+  };
+}
+
+function assertNative(event, seen, label) {
+  assert.equal(event.defaultPrevented, false, label);
+  assert.deepEqual(seen, [], label);
+}
+
+function assertHandled(event, seen, expected, label) {
+  assert.equal(event.defaultPrevented, true, label);
+  assert.deepEqual(seen, [expected], label);
+}

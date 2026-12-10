@@ -9,8 +9,12 @@
 // in-page anchor. data-target on a path link is the other way to swap a region.
 //
 // A response with unresolved: true on a GET navigation is handed to the server
-// with location.assign. Forms and links marked data-server are left alone so
-// the write hits Django. The client never treats that as optional security.
+// with location.assign. A click or submit is handled here only when the
+// resolved URL is same-origin http(s), nothing has marked data-server, the
+// browsing-context target is empty or _self, and (for a submit) the method is
+// GET or POST. The submitter's formaction, formmethod, and formtarget win.
+// Everything else, including a cross-origin action, is left to the browser so
+// the real request still happens. The client never treats that as optional security.
 
 import { HttpRequest } from './http.js';
 
@@ -92,44 +96,53 @@ export class Browser {
   }
 
   _onClick(event) {
+    if (event.defaultPrevented || _isModifiedClick(event)) return;
     const origin = event.target?.closest ? event.target : event.target?.parentElement;
     const link = origin?.closest?.('a[href]');
-    if (!link || link.target || link.hasAttribute('download') || link.hasAttribute('data-server')) return;
+    if (!link || link.hasAttribute('download') || link.hasAttribute('data-server')) return;
+    if (!_isSelfTarget(link.getAttribute('target'))) return;
     const href = link.getAttribute('href') || '';
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
     if (href.startsWith('#')) {
       if (!this._ownsHash(href)) return;
       event.preventDefault();
       this._renderHash(href, { push: true });
       return;
     }
-    if (link.protocol !== 'http:' && link.protocol !== 'https:') return;
     const view = this._view();
-    if (link.origin !== view.location.origin) return;
+    const url = _resolveUrl(href, this._baseUrl());
+    if (!_isAppUrl(url, view.location.origin)) return;
     event.preventDefault();
-    const hash = this._ownsHash(link.hash) ? link.hash : '';
-    this.go(`${link.pathname}${link.search}`, { target: link.getAttribute('data-target'), hash });
+    const hash = this._ownsHash(url.hash) ? url.hash : '';
+    this.go(`${url.pathname}${url.search}`, { target: link.getAttribute('data-target'), hash });
   }
 
   _onSubmit(event) {
+    if (event.defaultPrevented) return;
     const form = event.target;
     if (!form || typeof form.getAttribute !== 'function') return;
-    if (form.hasAttribute('data-server')) return;
+    const submitter = event.submitter;
+    if (form.hasAttribute('data-server') || submitter?.hasAttribute?.('data-server')) return;
+    const action = _submitterAttr(submitter, 'formaction', form.getAttribute('action'));
+    const method = _navigationMethod(_submitterAttr(submitter, 'formmethod', form.getAttribute('method')));
+    const browsingTarget = _submitterAttr(submitter, 'formtarget', form.getAttribute('target'));
+    if (!_isSelfTarget(browsingTarget) || (method !== 'GET' && method !== 'POST')) return;
+    const url = _resolveUrl(action, this._baseUrl());
+    if (!_isAppUrl(url, this._view().location.origin)) return;
     event.preventDefault();
-    const method = (form.getAttribute('method') || 'GET').toUpperCase();
-    const action = form.getAttribute('action') || this._view().location.pathname;
     const data = new FormData(form);
     const hasFile = [...data.values()].some((value) => typeof File !== 'undefined' && value instanceof File && value.size > 0);
     const body = hasFile ? data : new URLSearchParams(data);
     const target = form.getAttribute('data-target');
-    const view = this._view();
     if (method === 'GET') {
-      const url = new URL(action, view.location.href);
       url.search = body.toString();
       this.go(`${url.pathname}${url.search}`, { target });
       return;
     }
-    this.go(action, { method, body, target });
+    this.go(`${url.pathname}${url.search}`, { method, body, target });
+  }
+
+  _baseUrl() {
+    return this._document()?.baseURI || this._view().location.href;
   }
 
   _document() {
@@ -228,4 +241,34 @@ export function navigationFor(response, method, body) {
     return { follow: true, method, body, location };
   }
   return { follow: false, method, body, location: null };
+}
+
+function _isModifiedClick(event) {
+  return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0;
+}
+
+function _isSelfTarget(target) {
+  const value = String(target ?? '').trim().toLowerCase();
+  return value === '' || value === '_self';
+}
+
+function _isAppUrl(url, origin) {
+  return !!url && (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === origin;
+}
+
+function _resolveUrl(raw, base) {
+  try {
+    return new URL(raw == null || raw === '' ? base : raw, base);
+  } catch {
+    return null;
+  }
+}
+
+function _navigationMethod(raw) {
+  return String(raw ?? 'GET').trim().toUpperCase();
+}
+
+function _submitterAttr(submitter, name, fallback) {
+  if (submitter?.hasAttribute?.(name)) return submitter.getAttribute(name);
+  return fallback;
 }
