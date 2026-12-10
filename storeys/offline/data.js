@@ -76,7 +76,7 @@ export class OfflineData extends EventTarget {
     this._cancelReplay();
     const keys = await this.store.keys(this._cachePrefix());
     for (const key of keys) await this.store.delete(key);
-    await this.store.delete(this._queueKey());
+    await this.queue.clear();
     await this.shell?.clear?.(this.identity);
     this.dispatchEvent(new Event('cleared'));
   }

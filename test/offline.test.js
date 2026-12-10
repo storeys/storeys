@@ -59,6 +59,96 @@ test('IndexedDbStore explains a missing IndexedDB', async () => {
   await assert.rejects(new IndexedDbStore().get('a'), /IndexedDB/);
 });
 
+test('queue mutations on one key do not drop a concurrent write', async () => {
+  const store = delayedStore();
+  const queue = new WriteQueue(store);
+  const count = 12;
+  await Promise.all(Array.from({ length: count }, (_, index) => queue.enqueue({ path: `/n/${index}` })));
+  assert.deepEqual((await queue.list()).map((item) => item.path), Array.from({ length: count }, (_, index) => `/n/${index}`));
+
+  const drop = (await queue.list()).find((item) => item.path === '/n/1');
+  await Promise.all([
+    queue.remove(drop.id),
+    queue.enqueue({ path: '/added' }),
+  ]);
+  assert.deepEqual((await queue.list()).map((item) => item.path), [
+    '/n/0',
+    ...Array.from({ length: count - 2 }, (_, index) => `/n/${index + 2}`),
+    '/added',
+  ]);
+
+  const shared = delayedStore();
+  const first = new WriteQueue(shared, { key: 'shared' });
+  const second = new WriteQueue(shared, { key: 'shared' });
+  await Promise.all([
+    first.enqueue({ path: '/a' }),
+    second.enqueue({ path: '/b' }),
+    first.clear(),
+    second.enqueue({ path: '/c' }),
+    first.enqueue({ path: '/d' }),
+  ]);
+  assert.deepEqual((await second.list()).map((item) => item.path), ['/c', '/d']);
+
+  const split = delayedStore();
+  const left = new WriteQueue(split, { key: 'left' });
+  const right = new WriteQueue(split, { key: 'right' });
+  await Promise.all([
+    left.enqueue({ path: '/l1' }),
+    right.enqueue({ path: '/r1' }),
+    left.enqueue({ path: '/l2' }),
+    right.enqueue({ path: '/r2' }),
+  ]);
+  assert.deepEqual((await left.list()).map((item) => item.path), ['/l1', '/l2']);
+  assert.deepEqual((await right.list()).map((item) => item.path), ['/r1', '/r2']);
+
+  const flushed = new WriteQueue(new MemoryStore());
+  await flushed.enqueue({ path: '/a' });
+  await flushed.enqueue({ path: '/b' });
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  let entered;
+  const started = new Promise((resolve) => { entered = resolve; });
+  const replay = flushed.replay(async (item) => {
+    if (item.path === '/a') {
+      entered();
+      await gate;
+    }
+  });
+  await started;
+  await flushed.enqueue({ path: '/c' });
+  open();
+  const sent = await replay;
+  assert.deepEqual(sent.map((item) => item.path), ['/a', '/b']);
+  assert.deepEqual((await flushed.list()).map((item) => item.path), ['/c']);
+
+  const memory = new MemoryStore();
+  let fail = true;
+  const flaky = new WriteQueue({
+    async get(key) { return memory.get(key); },
+    async set(key, value) {
+      if (fail) {
+        fail = false;
+        throw new Error('disk');
+      }
+      return memory.set(key, value);
+    },
+    async delete(key) { return memory.delete(key); },
+  });
+  await assert.rejects(flaky.enqueue({ path: '/bad' }), /disk/);
+  await flaky.enqueue({ path: '/ok' });
+  assert.deepEqual((await flaky.list()).map((item) => item.path), ['/ok']);
+});
+
+function delayedStore() {
+  const memory = new MemoryStore();
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 2));
+  return {
+    async get(key) { await pause(); return memory.get(key); },
+    async set(key, value) { await pause(); return memory.set(key, value); },
+    async delete(key) { await pause(); return memory.delete(key); },
+  };
+}
+
 test('the queue replays in order and keeps the failed tail', async () => {
   const queue = new WriteQueue(new MemoryStore());
   await queue.enqueue({ path: '/api/receipts/1/', body: { memo: 'a' } });
