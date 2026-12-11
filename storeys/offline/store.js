@@ -9,6 +9,9 @@
 // - IndexedDbStore is one database name. enqueueItem, listItems, removeItem,
 //   and clearItems each run in a single readwrite or readonly transaction, so
 //   two connections opened on that name cannot drop each other's append.
+//   claimItem writes the lease in that same transaction. A connection closes
+//   itself on versionchange. If an older connection stays open, open fires
+//   blocked and rejects with BlockedError after upgradeTimeout.
 //   Cached reads stay ordinary get/set calls; those are last-write-wins.
 // - Any other store is atomic for one object in one realm, unless it implements
 //   enqueueItem/listItems/removeItem/clearItems itself. That implementation
@@ -43,12 +46,20 @@ export class MemoryStore {
 
 const OUTBOX = 'outbox';
 
-export class IndexedDbStore {
-  constructor({ name = 'storeys', storeName = 'kv', version = 2, factory = null } = {}) {
+export class IndexedDbStore extends EventTarget {
+  constructor({
+    name = 'storeys',
+    storeName = 'kv',
+    version = 2,
+    factory = null,
+    upgradeTimeout = 4000,
+  } = {}) {
+    super();
     this.name = name;
     this.storeName = storeName;
     this.version = version;
     this.factory = factory;
+    this.upgradeTimeout = upgradeTimeout;
     this._db = null;
     this._opening = null;
   }
@@ -132,6 +143,58 @@ export class IndexedDbStore {
     });
   }
 
+  claimItem(queueKey, id, { owner, expires, now }) {
+    return this._queueTransaction('readwrite', (kv, outbox) => {
+      const box = { state: 'missing', item: null };
+      const got = kv.get(queueKey);
+      got.onsuccess = () => {
+        if (Array.isArray(got.result)) {
+          const found = got.result.find((item) => item.id === id);
+          if (found && _claimRecord(found, owner, expires, now)) {
+            box.state = 'ok';
+            box.item = _publicItem(found);
+            kv.put(got.result, queueKey);
+          } else if (found) box.state = 'held';
+        }
+        _eachQueued(outbox, queueKey, (record, cursor) => {
+          if (record.itemId !== id) return;
+          if (!_claimRecord(record, owner, expires, now)) {
+            box.state = 'held';
+            return;
+          }
+          cursor.update(record);
+          box.state = 'ok';
+          box.item = _publicItem(record);
+        });
+      };
+      return box;
+    });
+  }
+
+  releaseClaim(queueKey, id, owner) {
+    return this._queueTransaction('readwrite', (kv, outbox) => {
+      const got = kv.get(queueKey);
+      got.onsuccess = () => {
+        if (Array.isArray(got.result)) {
+          let changed = false;
+          for (const item of got.result) {
+            if (item.id === id && item.claim?.owner === owner) {
+              delete item.claim;
+              changed = true;
+            }
+          }
+          if (changed) kv.put(got.result, queueKey);
+        }
+        _eachQueued(outbox, queueKey, (record, cursor) => {
+          if (record.itemId === id && record.claim?.owner === owner) {
+            delete record.claim;
+            cursor.update(record);
+          }
+        });
+      };
+    });
+  }
+
   async _request(mode, run) {
     const db = await this._database();
     return new Promise((resolve, reject) => {
@@ -155,8 +218,26 @@ export class IndexedDbStore {
         'IndexedDbStore needs IndexedDB. Pass a MemoryStore, or a desktop store with get/set/delete/keys/clear.',
       ));
     }
-    this._opening = new Promise((resolve, reject) => {
+    let settled = false;
+    const opening = new Promise((resolve, reject) => {
       const open = factory.open(this.name, this.version);
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        this._opening = null;
+        reject(_blockedError(this.name));
+      }, this.upgradeTimeout);
+      const finish = (fn) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn();
+      };
+      open.onblocked = () => {
+        this.dispatchEvent(new CustomEvent('blocked', {
+          detail: { name: this.name, version: this.version },
+        }));
+      };
       open.onupgradeneeded = () => {
         const db = open.result;
         if (!db.objectStoreNames.contains(this.storeName)) db.createObjectStore(this.storeName);
@@ -166,13 +247,50 @@ export class IndexedDbStore {
         }
       };
       open.onsuccess = () => {
-        this._db = open.result;
-        resolve(this._db);
+        if (settled) {
+          open.result.close();
+          return;
+        }
+        finish(() => {
+          this._db = open.result;
+          this._watchVersion(this._db);
+          resolve(this._db);
+        });
       };
-      open.onerror = () => reject(open.error);
+      open.onerror = () => {
+        finish(() => {
+          this._opening = null;
+          reject(open.error || _blockedError(this.name));
+        });
+      };
     });
-    return this._opening;
+    this._opening = opening;
+    return opening;
   }
+
+  _watchVersion(db) {
+    db.onversionchange = () => {
+      db.close();
+      if (this._db === db) {
+        this._db = null;
+        this._opening = null;
+      }
+      this.dispatchEvent(new CustomEvent('versionchange', { detail: { name: this.name } }));
+    };
+  }
+}
+
+function _blockedError(name) {
+  const error = new Error(`Close other tabs using this app, then retry. The database upgrade for ${name} is blocked.`);
+  error.name = 'BlockedError';
+  return error;
+}
+
+function _claimRecord(record, owner, expires, now) {
+  const claim = record.claim;
+  if (claim && claim.expires > now && claim.owner !== owner) return false;
+  record.claim = { owner, expires };
+  return true;
 }
 
 function _transaction(db, names, mode, run) {
@@ -219,20 +337,24 @@ function _eachQueued(outbox, queueKey, visit) {
 }
 
 function _record(queueKey, item) {
-  return {
+  const record = {
     queue: queueKey,
     itemId: item.id,
+    idempotencyKey: item.idempotencyKey || item.id,
     method: item.method,
     path: item.path,
     body: item.body,
     identity: item.identity,
     createdAt: item.createdAt,
   };
+  if (item.claim) record.claim = item.claim;
+  return record;
 }
 
 function _publicItem(record) {
   return {
-    id: record.itemId,
+    id: record.itemId || record.id,
+    idempotencyKey: record.idempotencyKey || record.itemId || record.id,
     method: record.method,
     path: record.path,
     body: record.body,
