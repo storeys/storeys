@@ -55,7 +55,9 @@ export class Browser {
     let hopMethod = method;
     let hopBody = body;
     let hint = target;
-    let fragment = hash || '';
+    // A fragment on this URL is the destination. The hash option is the
+    // fragment to keep when the URL, and any later redirect, has none.
+    let fragment = current.hash || hash || '';
     for (let hops = 0; ; hops += 1) {
       if (!_isAppUrl(current, view.location.origin)) {
         view.location.assign(current.href);
@@ -193,7 +195,7 @@ export class Browser {
     const response = await this.handler.handleHash(request);
     if (!response) return null;
     const hop = navigationFor(response, 'GET', null);
-    if (hop.follow) return this.go(hop.location, { push });
+    if (hop.follow) return this.go(hop.location, { push, replace: !push });
     if (!response.target) {
       throw new Error('A hash fragment view must set target so it does not replace the page');
     }

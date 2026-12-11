@@ -703,6 +703,56 @@ test('redirects stay local only while the Location is same-origin http(s)', asyn
   assert.equal(external.historyUrls.length, 0);
 });
 
+test('a hash view redirect keeps the destination fragment', async () => {
+  const resolver = {
+    compiled: true,
+    match(hash) {
+      const bare = String(hash).replace(/^#/, '');
+      if (bare.startsWith('note/') || bare.startsWith('other/')) return;
+      throw new Error('unknown hash');
+    },
+  };
+  const panel = { status: 204, headers: new Headers(), target: '#panel' };
+
+  const withFragment = hashRedirectPage(resolver, '/receipts/2/#note/2/', panel);
+  await withFragment.browser._renderHash('#note/1/', { push: true });
+  assert.equal(withFragment.historyUrls.at(-1), '/receipts/2/#note/2/');
+  assert.deepEqual(withFragment.opened, ['note/1/', 'note/2/']);
+
+  const withoutFragment = hashRedirectPage(resolver, '/receipts/2/', panel);
+  await withoutFragment.browser._renderHash('#note/1/', { push: true });
+  assert.equal(withoutFragment.historyUrls.at(-1), '/receipts/2/');
+  assert.deepEqual(withoutFragment.opened, ['note/1/']);
+
+  const otherHash = hashRedirectPage(resolver, '#other/1/', panel);
+  await otherHash.browser._renderHash('#note/1/', { push: true });
+  assert.equal(otherHash.historyUrls.at(-1), '/receipts/#other/1/');
+  assert.deepEqual(otherHash.opened, ['note/1/', 'other/1/']);
+
+  const fromPage = hashRedirectPage(resolver, null, panel, (request) => {
+    if (request.path === '/start/') return redirectTo('/receipts/1/#note/1/');
+    return empty();
+  });
+  await fromPage.browser.go('/start/');
+  assert.equal(fromPage.historyUrls.at(-1), '/receipts/1/#note/1/');
+  assert.deepEqual(fromPage.opened, ['note/1/']);
+});
+
+function hashRedirectPage(resolver, redirect, panel, handle) {
+  const opened = [];
+  const page = createPage({
+    hashResolver: resolver,
+    handleHash(request) {
+      opened.push(request.hash);
+      if (redirect && request.hash === 'note/1/') return redirectTo(redirect);
+      return panel;
+    },
+    handle: handle || (() => empty()),
+  });
+  page.opened = opened;
+  return page;
+}
+
 function assertHandled(event, seen, expected, label) {
   assert.equal(event.defaultPrevented, true, label);
   const actual = seen.map(({ kind, ...row }) => row);
