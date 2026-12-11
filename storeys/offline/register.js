@@ -9,19 +9,31 @@
 import { identityKey } from './identity.js';
 import { namespaceName } from './shell.js';
 
-export async function registerCache({ script, scope, urls = [], identity, namespace } = {}) {
+export async function registerCache({
+  script,
+  scope,
+  urls = [],
+  identity,
+  namespace,
+  timeout = 10000,
+} = {}) {
   const id = identityKey(identity);
   const ns = namespaceName(namespace);
   if (typeof navigator === 'undefined' || !navigator.serviceWorker) return null;
-  const controlled = _whenControlled();
   const options = { type: 'module' };
   if (scope) options.scope = scope;
-  const scriptUrl = new URL(script, globalThis.location.href);
+  const scriptUrl = new URL(script, globalThis.location?.href || 'http://localhost/');
   if (namespace != null) scriptUrl.searchParams.set('namespace', ns);
   await navigator.serviceWorker.register(scriptUrl.href, options);
-  const worker = await controlled;
-  const done = await _post(worker, { type: 'precache', urls, identity: id }, 'precache-done');
+  const worker = await _waitForController(scriptUrl.href, timeout);
+  const done = await _post(worker, { type: 'precache', urls, identity: id, namespace: ns }, 'precache-done');
   if (done.error) throw new TypeError(done.error);
+  if (!_sameWorker(done.scriptURL, scriptUrl.href) || done.namespace !== ns) {
+    throw new Error('Precache was acknowledged by a different service worker.');
+  }
+  if (urls.length && !(done.count >= urls.length)) {
+    throw new Error('The service worker did not precache the requested URLs.');
+  }
   return navigator.serviceWorker.controller;
 }
 
@@ -40,13 +52,42 @@ export function shellForServiceWorker() {
   };
 }
 
-function _whenControlled() {
-  if (navigator.serviceWorker.controller) return Promise.resolve(navigator.serviceWorker.controller);
-  return new Promise((resolve) => {
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      resolve(navigator.serviceWorker.controller);
-    }, { once: true });
+function _waitForController(scriptUrl, timeout) {
+  const ready = () => {
+    const controller = navigator.serviceWorker.controller;
+    return _sameWorker(controller?.scriptURL, scriptUrl) ? controller : null;
+  };
+  const current = ready();
+  if (current) return Promise.resolve(current);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+      reject(new Error(`The service worker at ${scriptUrl} did not control the page in time.`));
+    }, timeout);
+    const onChange = () => {
+      const controller = ready();
+      if (!controller) return;
+      clearTimeout(timer);
+      navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+      resolve(controller);
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', onChange);
   });
+}
+
+function _sameWorker(actual, expected) {
+  if (!actual) return false;
+  let left;
+  let right;
+  try {
+    left = new URL(actual);
+    right = new URL(expected);
+  } catch {
+    return false;
+  }
+  return left.origin === right.origin
+    && left.pathname === right.pathname
+    && left.searchParams.get('namespace') === right.searchParams.get('namespace');
 }
 
 function _sendEncoded(type, encoded, reply) {

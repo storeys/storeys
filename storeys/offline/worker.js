@@ -64,7 +64,13 @@ async function _precache(data, source) {
   const urls = Array.isArray(data.urls) ? data.urls : [];
   const cache = await self.caches.open(shell.cacheName(source.id));
   if (urls.length) await cache.addAll(urls);
-  source.postMessage({ type: 'precache-done', count: urls.length, identity: shell.current(source.id) });
+  source.postMessage({
+    type: 'precache-done',
+    count: urls.length,
+    identity: shell.current(source.id),
+    namespace,
+    scriptURL: self.location.href,
+  });
 }
 
 async function _identify(identity, source) {
