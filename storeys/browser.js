@@ -55,6 +55,7 @@ export class Browser {
     let hopMethod = method;
     let hopBody = body;
     let hint = target;
+    let fragment = hash || '';
     for (let hops = 0; ; hops += 1) {
       if (!_isAppUrl(current, view.location.origin)) {
         view.location.assign(current.href);
@@ -77,6 +78,7 @@ export class Browser {
         if (hops >= this.maxRedirects) throw new Error(`Too many redirects from ${url}`);
         if (!hop.location) throw new Error('Redirect had no Location header');
         current = new URL(hop.location, current);
+        if (current.hash) fragment = current.hash;
         if (!_isAppUrl(current, view.location.origin)) {
           view.location.assign(current.href);
           return response;
@@ -87,9 +89,9 @@ export class Browser {
         continue;
       }
       if (response.status !== 204) await this.swap(response, hint);
-      const fragment = response.status < 300 && hash && this._ownsHash(hash) ? hash : '';
-      this._writeHistory(current, { push, replace, hash: fragment });
-      if (fragment) await this._renderHash(fragment, { push: false });
+      const committed = response.status < 300 ? fragment : '';
+      this._writeHistory(current, { push, replace, hash: committed });
+      if (committed && this._ownsHash(committed)) await this._renderHash(committed, { push: false });
       return response;
     }
   }

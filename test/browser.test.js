@@ -430,7 +430,7 @@ function createPage(options = {}) {
     addEventListener(type, fn) { root.addEventListener(type, fn); },
   };
   const handler = {
-    hashResolver: null,
+    hashResolver: options.hashResolver || null,
     handle(request) {
       const row = {
         method: request.method,
@@ -443,7 +443,10 @@ function createPage(options = {}) {
       if (options.handle) return options.handle(request, row);
       return { status: 204, headers: new Headers(), target: null, unresolved: false };
     },
-    handleHash() { return null; },
+    handleHash(request) {
+      if (options.handleHash) return options.handleHash(request);
+      return null;
+    },
   };
   const browserOptions = { root };
   if (options.maxRedirects != null) browserOptions.maxRedirects = options.maxRedirects;
@@ -623,6 +626,81 @@ test('redirects stay local only while the Location is same-origin http(s)', asyn
     },
   });
   await assert.rejects(loop.browser.go('/r/0/'), /Too many redirects/);
+
+  const notes = [];
+  const gained = createPage({
+    hashResolver: {
+      compiled: true,
+      match(hash) {
+        if (!String(hash).startsWith('note/')) throw new Error('unknown hash');
+      },
+    },
+    handleHash(request) {
+      notes.push(request.hash);
+      return { status: 204, headers: new Headers(), target: '#note' };
+    },
+    handle(request) {
+      if (request.path === '/start/') return redirectTo('/receipts/1/#note/1/');
+      return empty();
+    },
+  });
+  await gained.browser.go('/start/');
+  assert.equal(gained.historyUrls.at(-1), '/receipts/1/#note/1/');
+  assert.deepEqual(notes, ['note/1/']);
+
+  const replaced = createPage({
+    handle(request) {
+      if (request.path === '/start/') return redirectTo('/receipts/1/#note/1/');
+      return empty();
+    },
+  });
+  await replaced.browser.go('/start/', { hash: '#old' });
+  assert.equal(replaced.historyUrls.at(-1), '/receipts/1/#note/1/');
+
+  const keptHash = createPage({
+    handle(request) {
+      if (request.path === '/start/') return redirectTo('/receipts/1/');
+      return empty();
+    },
+  });
+  await keptHash.browser.go('/start/', { hash: '#keep' });
+  assert.equal(keptHash.historyUrls.at(-1), '/receipts/1/#keep');
+
+  const chained = createPage({
+    handle(request) {
+      if (request.path === '/a/') return redirectTo('/b/#first');
+      if (request.path === '/b/') return redirectTo('/c/#second');
+      return empty();
+    },
+  });
+  await chained.browser.go('/a/');
+  assert.equal(chained.historyUrls.at(-1), '/c/#second');
+
+  const chainedKeep = createPage({
+    handle(request) {
+      if (request.path === '/a/') return redirectTo('/b/#first');
+      if (request.path === '/b/') return redirectTo('/c/');
+      return empty();
+    },
+  });
+  await chainedKeep.browser.go('/a/');
+  assert.equal(chainedKeep.historyUrls.at(-1), '/c/#first');
+
+  const posted = createPage({
+    handle(request) {
+      if (request.path === '/save/' && request.method === 'POST') return redirectTo('/receipts/1/#note/1/');
+      return empty();
+    },
+  });
+  await posted.browser.go('/save/', { method: 'POST', body: 'a=1' });
+  assert.equal(posted.historyUrls.at(-1), '/receipts/1/#note/1/');
+
+  const external = createPage({
+    handle() { return redirectTo('https://evil.example/out#frag'); },
+  });
+  await external.browser.go('/start/', { hash: '#local' });
+  assert.deepEqual(external.assigned, ['https://evil.example/out#frag']);
+  assert.equal(external.historyUrls.length, 0);
 });
 
 function assertHandled(event, seen, expected, label) {
