@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+<head>
+  <title>{% block title %}storeys{% endblock %}</title>
+  <link rel="stylesheet" href="{{ static('app/app.css') }}">
+</head>
+<body>
+  <nav>
+    <a href="{{ url('home') }}">Home</a>
+    <a href="{{ url('receipts:list') }}">Receipts</a>
+  </nav>
+  <main id="main">{% block content %}{% endblock %}</main>
+</body>
+</html>
