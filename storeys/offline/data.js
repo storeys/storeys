@@ -6,8 +6,12 @@
 // While offline, or when the transport fails before any HTTP status, reads
 // come from that copy and writes are appended to the queue and replayed on
 // the next `online` event. HTTP 4xx/5xx are the server's answer and are not
-// queued. `shell` is optional: the service worker cache, or a desktop cache,
-// with clear(identity) and rotate(identity).
+// queued. Replay takes navigator.locks when the browser has it, and otherwise
+// a claim (owner and expiry) written in the same transaction as the read, so
+// two tabs do not send one item. A crashed tab's claim expires. Each attempt
+// sends the item's stable Idempotency-Key; the server must treat that key as
+// the same write. `shell` is optional: the service worker cache, or a desktop
+// cache, with clear(identity) and rotate(identity).
 
 import { isNetworkFailure, isRequestError } from '../data/client.js';
 import { Http404 } from '../http.js';
@@ -22,6 +26,9 @@ export class OfflineData extends EventTarget {
     connectivity = null,
     applyWrite = applyCachedWrite,
     shell = null,
+    leaseMs = 30000,
+    locks,
+    now = () => Date.now(),
   } = {}) {
     super();
     if (!transport) throw new TypeError('OfflineData needs a transport');
@@ -33,6 +40,10 @@ export class OfflineData extends EventTarget {
     this.shell = shell;
     this.identity = identityKey(identity);
     this.queue = new WriteQueue(store, { key: this._queueKey() });
+    this.leaseMs = leaseMs;
+    this.locks = locks;
+    this.now = now;
+    this._owner = crypto.randomUUID();
     this._generation = 0;
     this._abort = null;
   }
@@ -65,8 +76,9 @@ export class OfflineData extends EventTarget {
     const generation = this._generation;
     const controller = new AbortController();
     this._abort = controller;
+    const run = () => this._replay(generation, controller.signal);
     try {
-      return await this._replay(generation, controller.signal);
+      return await this._withReplayLock(run);
     } finally {
       if (this._abort === controller) this._abort = null;
     }
@@ -93,6 +105,12 @@ export class OfflineData extends EventTarget {
     return this;
   }
 
+  _withReplayLock(run) {
+    const locks = this.locks === undefined ? globalThis.navigator?.locks : this.locks;
+    if (!locks?.request) return run();
+    return locks.request(`storeys:replay:${this._queueKey()}`, run);
+  }
+
   _cancelReplay() {
     this._generation += 1;
     this._abort?.abort();
@@ -116,19 +134,39 @@ export class OfflineData extends EventTarget {
         seen.add(item.id);
         if (signal.aborted || generation !== this._generation) throw _abortError();
         if (item.identity && item.identity !== this.identity) continue;
-        const live = (await this.queue.list()).find((entry) => entry.id === item.id);
-        if (!live) continue;
-        if (live.identity && live.identity !== this.identity) continue;
+        const claimed = await this.queue.claim(item.id, {
+          owner: this._owner,
+          ttl: this.leaseMs,
+          now: this.now(),
+        });
+        if (!claimed || claimed.state === 'missing') continue;
+        if (claimed.state === 'held') return sent;
+        const live = claimed.item;
+        if (live.identity && live.identity !== this.identity) {
+          await this.queue.release(item.id, this._owner);
+          continue;
+        }
         try {
           await this.transport.request(live.path, {
             method: live.method,
             body: live.body,
             signal,
+            headers: { 'Idempotency-Key': live.idempotencyKey || live.id },
           });
         } catch (err) {
-          if (_isAbort(err) || signal.aborted || generation !== this._generation) throw _abortError();
-          if (isNetworkFailure(err)) throw err;
-          if (_isConstruction(err)) continue;
+          if (_isAbort(err) || signal.aborted || generation !== this._generation) {
+            await this.queue.release(item.id, this._owner);
+            throw _abortError();
+          }
+          if (isNetworkFailure(err)) {
+            await this.queue.release(item.id, this._owner);
+            throw err;
+          }
+          if (_isConstruction(err)) {
+            await this.queue.release(item.id, this._owner);
+            continue;
+          }
+          await this.queue.release(item.id, this._owner);
           throw err;
         }
         if (signal.aborted || generation !== this._generation) throw _abortError();

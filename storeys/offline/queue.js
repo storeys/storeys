@@ -3,10 +3,12 @@
 // leaves that entry and everything after it for the next reconnect.
 //
 // IndexedDbStore performs each mutation in one database transaction, so two
-// tabs (two store objects, one database name) cannot drop an append. Any other
-// store is serialized on a chain keyed by that object and queue key. That
-// chain covers one object in one realm. A desktop store shared by processes
-// implements enqueueItem, listItems, removeItem, and clearItems itself.
+// tabs (two store objects, one database name) cannot drop an append. Replay
+// claims an item in that same transaction (owner and expiry) so a second tab
+// skips it until the claim expires. Any other store is serialized on a chain
+// keyed by that object and queue key. That chain covers one object in one
+// realm. A desktop store shared by processes implements enqueueItem,
+// listItems, removeItem, clearItems, claimItem, and releaseClaim itself.
 
 export class WriteQueue {
   constructor(store, { key = 'storeys:outbox' } = {}) {
@@ -17,8 +19,10 @@ export class WriteQueue {
 
   enqueue({ method = 'POST', path, body = null, identity = null } = {}) {
     if (!path) throw new TypeError('WriteQueue.enqueue needs a path');
+    const id = crypto.randomUUID();
     const item = {
-      id: crypto.randomUUID(),
+      id,
+      idempotencyKey: id,
       method: String(method).toUpperCase(),
       path,
       body,
@@ -35,8 +39,13 @@ export class WriteQueue {
   }
 
   async list() {
-    if (_isAtomic(this.store)) return this.store.listItems(this.key);
-    return this._array();
+    const items = _isAtomic(this.store) ? await this.store.listItems(this.key) : await this._array();
+    return items.map((item) => {
+      if (!item?.claim) return item;
+      const copy = { ...item };
+      delete copy.claim;
+      return copy;
+    });
   }
 
   remove(id) {
@@ -50,6 +59,36 @@ export class WriteQueue {
   clear() {
     if (_isAtomic(this.store)) return this.store.clearItems(this.key);
     return _exclusive(this.store, this.key, () => this.store.delete(this.key));
+  }
+
+  claim(id, { owner, ttl = 30000, now = Date.now() } = {}) {
+    const expires = now + ttl;
+    if (typeof this.store.claimItem === 'function') {
+      return this.store.claimItem(this.key, id, { owner, expires, now });
+    }
+    return _exclusive(this.store, this.key, async () => {
+      const items = await this._array();
+      const found = items.find((item) => item.id === id);
+      if (!found) return { state: 'missing', item: null };
+      if (!_holdClaim(found, owner, expires, now)) return { state: 'held', item: null };
+      await this.store.set(this.key, items);
+      return { state: 'ok', item: _withoutClaim(found) };
+    });
+  }
+
+  release(id, owner) {
+    if (typeof this.store.releaseClaim === 'function') return this.store.releaseClaim(this.key, id, owner);
+    return _exclusive(this.store, this.key, async () => {
+      const items = await this._array();
+      let changed = false;
+      for (const item of items) {
+        if (item.id === id && item.claim?.owner === owner) {
+          delete item.claim;
+          changed = true;
+        }
+      }
+      if (changed) await this.store.set(this.key, items);
+    });
   }
 
   async replay(send) {
@@ -67,6 +106,18 @@ export class WriteQueue {
     const items = await this.store.get(this.key);
     return Array.isArray(items) ? items : [];
   }
+}
+
+function _holdClaim(item, owner, expires, now) {
+  if (item.claim && item.claim.expires > now && item.claim.owner !== owner) return false;
+  item.claim = { owner, expires };
+  return true;
+}
+
+function _withoutClaim(item) {
+  const copy = { ...item };
+  delete copy.claim;
+  return copy;
 }
 
 function _isAtomic(store) {
