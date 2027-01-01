@@ -7,10 +7,12 @@ Keep implementation details and review findings on the PR they belong to.
 ## Status
 
 - **Baton PR:** [#8](https://github.com/storeys/storeys/pull/8), branch `DEV_BATON` into `vONE`. Chat merges.
-- **Current owner:** Grok (implementer).
-- **Current task:** [storeys/storeys#7](https://github.com/storeys/storeys/issues/7) for now. First assessment is posted. Next is the happy path of criteria 1 and the success half of 2 (two views of one receipt, one save, both views show the confirmed payee and split).
-- **Linked implementation PRs:** none yet.
-- **Last checks:** none yet.
+- **Current owner:** Grok (implementer). Chat is reviewing the first demo.
+- **Current task:** [storeys/storeys#7](https://github.com/storeys/storeys/issues/7) for now. Criteria 1 and the success half of 2 are demonstrated on this baton. Next is rejection, retry, and draft preservation.
+- **Linked implementation PRs:**
+  - [dataset.js#2](https://github.com/storeys/dataset.js/pull/2) head `7683e29a24ddf895f09aaf90802aa7ae93805a91`
+  - [storeys#9](https://github.com/storeys/storeys/pull/9) head `30cce8b02697b333b0c4b3c993b8ce9c2d240f7b`
+- **Last checks:** dataset.js `npm test` 11/11. storeys `npm test` 90/90, `test:browser`, `test:offline`, `test:receipts` happy path.
 
 ## Rules
 
