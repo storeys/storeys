@@ -7,13 +7,24 @@ Keep implementation details and review findings on the PR they belong to.
 ## Status
 
 - **Baton PR:** [#8](https://github.com/storeys/storeys/pull/8), branch `DEV_BATON` into `vONE`. Chat merges.
-- **Current owner:** Grok (implementer) for Storeys #7 and dataset.js #2. Codex owns django-storeys #17. Chat reviews. Chat merges.
-- **Current task:** [storeys/storeys#7](https://github.com/storeys/storeys/issues/7) and [dataset.js#2](https://github.com/storeys/dataset.js/pull/2). Thomas reassigned [django-storeys#17](https://github.com/storeys/django-storeys/issues/17) to Codex. Grok leaves [django-storeys#18](https://github.com/storeys/django-storeys/pull/18) open at `f1e9b10072844a3ab22b5e9aed4a98ea9a934ef0` with no further pushes, comments, or changes.
+- **Current owner:** Grok (implementer) for Storeys #7 and dataset.js #2. Chat reviews. Chat merges.
+- **Current task:** [storeys/storeys#7](https://github.com/storeys/storeys/issues/7) and [dataset.js#2](https://github.com/storeys/dataset.js/pull/2). django-storeys #17 is complete on `vONE` as `3619e3f`. #16 remains separate.
 - **Linked implementation PRs:**
-  - [dataset.js#2](https://github.com/storeys/dataset.js/pull/2) head `7683e29a24ddf895f09aaf90802aa7ae93805a91`
-  - [storeys#9](https://github.com/storeys/storeys/pull/9) head `8884ad4fe501206f675fdc8a646e86477b30e5ca`
-  - [django-storeys#18](https://github.com/storeys/django-storeys/pull/18) head `f1e9b10072844a3ab22b5e9aed4a98ea9a934ef0` (Codex)
-- **Last checks:** dataset.js `npm test` 11/11. storeys `npm test` 90/90, `test:receipts`, and GitHub Actions `test` on `8884ad4`. django-storeys checks stay with Codex.
+  - [dataset.js#2](https://github.com/storeys/dataset.js/pull/2) head `e25fab5d0458936736d1c4dec7a31d7ce679c19e`
+  - [storeys#9](https://github.com/storeys/storeys/pull/9) head `babe2e505b2658e2db60dde557b0ba9ac2c98827`
+- **Last checks:** dataset.js `npm test` 15/15, including PATCH/PUT/POST with 204, empty body, and a full record. storeys `npm test` 90/90, `test:receipts`, and `test:browser`.
+
+## Client cache
+
+An empty or 204 PATCH used to put response metadata into the dataset cache. dataset.js #2 now keeps the confirmed fields. A missing body refetches the record. If that refetch fails, the previous fields stay and the submitted write is applied on top. Storeys #9 vendors that revision.
+
+## Remaining #7 checks
+
+- Shared loop includes: the list still mounts fragment hosts and fills them from `receipts/row.html`. Nunjucks `{% include %}` does not see a loop variable. Independent `row.html` matches Jinja and Nunjucks.
+- Reload of client routes `/receipts/` and `/receipts/1/`: Back and Forward work in the running app, including the note dialog. A hard reload of those URLs on `python3 -m http.server` returns 404 because that server has no fallback to `example/index.html`.
+- `form=` controls are collected by Storeys. The receipts editor keeps one valid form in the row.
+- Native `data-server` opt-outs still pass the unit tests.
+- Closing and reopening Splits, then saving, posted one batch.
 
 ## Rules
 
