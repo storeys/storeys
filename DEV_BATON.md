@@ -11,8 +11,8 @@ Keep implementation details and review findings on the PR they belong to.
 - **Current task:** Storeys #7 and dataset.js #2. Thomas corrected the earlier handoff: Grok continues both. django-storeys #17 is complete on `vONE` as `3619e3f`. #16 remains separate.
 - **Linked implementation PRs:**
   - [dataset.js#2](https://github.com/storeys/dataset.js/pull/2) head `e25fab5d0458936736d1c4dec7a31d7ce679c19e`
-  - [storeys#9](https://github.com/storeys/storeys/pull/9) head `babe2e505b2658e2db60dde557b0ba9ac2c98827`
-- **Last checks:** dataset.js `npm test` 15/15, including PATCH/PUT/POST with 204, empty body, and a full record. storeys `test/receipts_refresh.mjs` passed for refresh-after-commit and caret/scroll. Push CI on `babe2e50` succeeded. Pull-request CI on the same head failed in `test:browser` because Chrome did not open a DevTools port.
+  - [storeys#9](https://github.com/storeys/storeys/pull/9) head `8369d3ce3b4fc144fd951d1f69c904193d43a82c`
+- **Last checks:** dataset.js `npm test` 15/15, including PATCH/PUT/POST with 204, empty body, and a full record. storeys `npm test` 90/90. Jinja/Nunjucks list render matches with loop includes. `npm run test:browser` reloads `/receipts/` and shows Blue Bottle. Receipts happy, reject, collection, and refresh/caret passed. Chrome launch now waits on `DevToolsActivePort` and retries once.
 
 ## Rules
 
