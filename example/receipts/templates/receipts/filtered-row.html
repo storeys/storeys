@@ -8,7 +8,7 @@
   <p><a href="{{ url('receipts:edit', pk=receipt.id) }}">Edit</a>
      <a href="{{ url('receipts:splits', pk=receipt.id) }}">Splits</a></p>
   {% if editing %}
-  <form method="post" action="{{ url('receipts:batch') }}" data-dataset id="{{ formId }}">
+  <form method="post" action="{{ url('receipts:batch') }}" data-dataset data-draft id="{{ formId }}">
     {{ csrf_input() }}
     <fieldset data-source="/api/receipts/{{ receipt.id }}/">
       <label>Payee <input name="payee" value="{{ draft.payee }}"></label>

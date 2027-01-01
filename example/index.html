@@ -23,6 +23,11 @@
     import { Storeys } from '../storeys/index.js';
     import settings, { transport } from './settings.js';
     window.__receiptsTransport = transport;
+    if (new URLSearchParams(location.search).has('reject')) {
+      transport.setReject((op) => (
+        String(op.url).includes('/lines/12') ? { account: ['Unknown account'] } : null
+      ));
+    }
 
     const log = [];
     const report = (line) => {

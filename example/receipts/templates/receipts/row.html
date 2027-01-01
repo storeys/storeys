@@ -17,7 +17,7 @@
   {% if editing %}
   <tr>
     <td colspan="4">
-      <form method="post" action="{{ url('receipts:batch') }}" data-dataset id="{{ formId }}">
+      <form method="post" action="{{ url('receipts:batch') }}" data-dataset data-draft id="{{ formId }}">
         {{ csrf_input() }}
         <fieldset data-source="/api/receipts/{{ receipt.id }}/">
           <label>Payee <input name="payee" value="{{ draft.payee }}"></label>

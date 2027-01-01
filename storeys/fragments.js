@@ -107,10 +107,12 @@ export class Fragments {
       const formId = control.getAttribute('form');
       const name = control.getAttribute('name');
       if (!name) continue;
+      const source = control.closest?.('[data-source]')?.getAttribute('data-source');
+      const scope = source ? `[data-source="${cssEscape(source)}"]` : '';
       const selector = formId
-        ? `[form="${cssEscape(formId)}"][name="${cssEscape(name)}"]`
-        : `[name="${cssEscape(name)}"]`;
-      const next = incoming.querySelector(selector);
+        ? `${scope} [form="${cssEscape(formId)}"][name="${cssEscape(name)}"], ${scope}[form="${cssEscape(formId)}"][name="${cssEscape(name)}"]`
+        : `${scope} [name="${cssEscape(name)}"]`;
+      const next = incoming.querySelector(selector.trim());
       if (!next) continue;
       next.value = control.value;
       if (control.checked != null) next.checked = control.checked;
