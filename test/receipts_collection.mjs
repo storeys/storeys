@@ -97,7 +97,7 @@ async function runDemo(devtoolsPort, pagePort) {
   await evaluate(`document.querySelector('[data-occurrence="register"] a[href="/receipts/1/splits/"]').click()`);
   await waitFor(evaluate, `document.querySelector('[data-occurrence="register"] a[href="/receipts/1/lines/add/"]')`);
   await evaluate(`document.querySelector('[data-occurrence="register"] a[href="/receipts/1/lines/add/"]').click()`);
-  await waitFor(evaluate, `document.querySelector('[data-occurrence="register"]')?.getAttribute('data-depends')?.split(/\\s+/).filter(Boolean).length === 3`);
+  await waitFor(evaluate, `document.querySelector('[data-occurrence="register"]')?.getAttribute('data-depends')?.split(/\\s+/).filter(Boolean).length === 3 && document.querySelector('[data-occurrence="november"]')?.getAttribute('data-depends')?.split(/\\s+/).filter(Boolean).length === 3`);
 
   const added = await evaluate(`({
     depends: document.querySelector('[data-occurrence="register"]').getAttribute('data-depends'),
@@ -110,7 +110,7 @@ async function runDemo(devtoolsPort, pagePort) {
   const newId = [...Array(added.lineCount).keys()].map((_, i) => i).length; // placeholder
   const newest = await evaluate(`Math.max(...[...window.__receiptsTransport.state.lines.keys()].map(Number))`);
   await evaluate(`document.querySelector('[data-occurrence="register"] a[href="/receipts/lines/${newest}/remove/"]').click()`);
-  await waitFor(evaluate, `document.querySelector('[data-occurrence="register"]')?.getAttribute('data-depends')?.split(/\\s+/).filter(Boolean).length === 2`);
+  await waitFor(evaluate, `document.querySelector('[data-occurrence="register"]')?.getAttribute('data-depends')?.split(/\\s+/).filter(Boolean).length === 2 && document.querySelector('[data-occurrence="november"]')?.getAttribute('data-depends')?.split(/\\s+/).filter(Boolean).length === 2`);
 
   const removed = await evaluate(`({
     depends: document.querySelector('[data-occurrence="register"]').getAttribute('data-depends'),

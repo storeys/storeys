@@ -14,6 +14,23 @@ export class Fragments {
     this._releases = [];
     this._queue = new Map();
     this._scheduled = false;
+    this._tail = Promise.resolve();
+  }
+
+  _enqueue(work) {
+    const run = this._tail.then(work, work);
+    this._tail = run.then(() => {}, () => {});
+    return run;
+  }
+
+  _live(node) {
+    if (!node || node.isConnected) return node;
+    const occurrence = node.getAttribute?.('data-occurrence') || '';
+    const source = node.getAttribute?.('data-source') || '';
+    return this.scan().find((entry) => (
+      entry.getAttribute('data-occurrence') === occurrence
+      && entry.getAttribute('data-source') === source
+    )) || null;
   }
 
   start() {
@@ -52,19 +69,24 @@ export class Fragments {
     queueMicrotask(() => this.flush());
   }
 
-  async flush() {
-    this._scheduled = false;
-    const sources = [...this._queue.keys()];
-    this._queue.clear();
-    const targets = this._targetsFor(sources);
-    for (const node of targets) await this.refresh(node);
-    return targets;
+  flush() {
+    return this._enqueue(async () => {
+      this._scheduled = false;
+      const sources = [...this._queue.keys()];
+      this._queue.clear();
+      const targets = this._targetsFor(sources);
+      for (const node of targets) await this._refresh(node);
+      return targets;
+    });
   }
 
-  async refresh(node) {
-    if (!node?.isConnected && node?.ownerDocument !== this._document() && !this.root.contains?.(node)) {
-      // Detached test nodes are still refreshable.
-    }
+  refresh(node) {
+    return this._enqueue(() => this._refresh(node));
+  }
+
+  async _refresh(node) {
+    node = this._live(node);
+    if (!node) return null;
     const view = this._document().defaultView;
     const active = this._document().activeElement;
     const caret = active && typeof active.selectionStart === 'number'
@@ -83,7 +105,7 @@ export class Fragments {
     node.replaceWith(incoming);
     if (incoming.querySelector('[data-source][data-template]')) {
       for (const child of [...incoming.querySelectorAll('[data-source][data-template]')]) {
-        if (child !== incoming) await this.refresh(child);
+        if (child !== incoming) await this._refresh(child);
       }
     }
     this._restoreDrafts(incoming, drafts);
@@ -118,8 +140,10 @@ export class Fragments {
       || (key.name ? this._document().getElementById(key.name) : null);
   }
 
-  async refreshAll() {
-    for (const node of this.scan()) await this.refresh(node);
+  refreshAll() {
+    return this._enqueue(async () => {
+      for (const node of this.scan()) await this._refresh(node);
+    });
   }
 
   occurrenceOf(node) {
