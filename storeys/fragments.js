@@ -39,13 +39,16 @@ export class Fragments {
       for (const type of ['added', 'updated', 'removed']) {
         this._releases.push(dataset.bind(type, (pk, record, event) => {
           this.invalidate(dataset.urlFor(pk), event);
-          if (record?.receipt != null) this.invalidate(`/api/receipts/${record.receipt}/`, event);
-          const membership = type === 'added' || type === 'removed'
-            || (event?.previous && (event.previous.payee !== record?.payee || event.previous.month !== record?.month));
-          if (membership) this.invalidate('/api/receipts/', event);
         }));
       }
     }
+    return this;
+  }
+
+  // Apps register extra invalidation here. A child write can name a parent
+  // whose data-depends does not yet include the new child URL.
+  hold(release) {
+    if (typeof release === 'function') this._releases.push(release);
     return this;
   }
 

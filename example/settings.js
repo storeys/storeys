@@ -4,7 +4,7 @@ import { MemoryData } from '../storeys/data/client.js';
 import { MemoryClient, RESTfulClient } from '../vendor/dataset.js/src/index.js';
 import hashes from './hashes.js';
 import { createReceiptsTransport } from './receipts/transport.js';
-import { cancelDraft, fragmentContext } from './receipts/views.js';
+import { bindFragments, cancelDraft, fragmentContext } from './receipts/views.js';
 import urlpatterns from './urls.js';
 
 export const RECEIPTS = [
@@ -38,6 +38,7 @@ export default configure({
   editors: new MemoryClient(),
   fragmentDatasets: ['receipts/', 'lines/'],
   fragmentContext,
+  bindFragments,
   cancelDraft,
   transport,
 });

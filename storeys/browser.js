@@ -219,6 +219,9 @@ export class Browser {
       contextFor: (node) => settings.fragmentContext(node, this.handler.ctx),
     }).start();
     this.handler.ctx.fragments = this.fragments;
+    if (typeof settings.bindFragments === 'function') {
+      settings.bindFragments(this.fragments, this.handler.ctx);
+    }
   }
 
   _baseUrl() {

@@ -117,6 +117,29 @@ export async function save(request, kwargs, ctx) {
   }
 }
 
+// Lines are a second resource. Their URL is not on the receipt row until that
+// row refreshes, so add and remove invalidate the parent receipt and the lists.
+export function bindFragments(fragments, ctx) {
+  const receipts = ctx.client.create_dataset('receipts/');
+  const lines = ctx.client.create_dataset('lines/');
+  const parentOf = (record, event) => record?.receipt ?? event?.previous?.receipt;
+  for (const type of ['added', 'removed']) {
+    fragments.hold(lines.bind(type, (pk, record, event) => {
+      const receipt = parentOf(record, event);
+      if (receipt != null) fragments.invalidate(receipts.urlFor(receipt), event);
+      fragments.invalidate(receipts.urlFor(), event);
+    }));
+    fragments.hold(receipts.bind(type, (pk, record, event) => {
+      fragments.invalidate(receipts.urlFor(), event);
+    }));
+  }
+  fragments.hold(receipts.bind('updated', (pk, record, event) => {
+    if (event?.previous && (event.previous.payee !== record?.payee || event.previous.month !== record?.month)) {
+      fragments.invalidate(receipts.urlFor(), event);
+    }
+  }));
+}
+
 export async function fragmentContext(node, ctx) {
   const source = node.getAttribute('data-source');
   const occurrence = node.getAttribute('data-occurrence') || '';
