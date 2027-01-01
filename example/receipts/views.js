@@ -12,7 +12,11 @@ class ReceiptList extends TemplateView {
   async getContextData(request, { year, month }, ctx) {
     const receipts = await loadReceipts(ctx);
     const shown = year ? receipts.filter((row) => row.month === `${year}-${month}`) : receipts;
-    return { receipts: shown, november: receipts.filter((row) => row.month === '2026-11') };
+    return {
+      receipts: shown,
+      november: receipts.filter((row) => row.month === '2026-11'),
+      blueBottle: receipts.filter((row) => row.payee === 'Blue Bottle'),
+    };
   }
 }
 
@@ -54,6 +58,22 @@ export async function splits(request, { pk }, ctx) {
   return new HttpResponse('', { status: 204 });
 }
 
+export async function addLine(request, { pk }, ctx) {
+  const lines = ctx.client.create_dataset('lines/');
+  await ctx.client.batch([
+    { method: 'POST', url: lines.urlFor(), data: { receipt: pk, account: 0, amount: '0.00' } },
+  ]);
+  return new HttpResponse('', { status: 204 });
+}
+
+export async function removeLine(request, { pk }, ctx) {
+  const lines = ctx.client.create_dataset('lines/');
+  await ctx.client.batch([
+    { method: 'DELETE', url: lines.urlFor(pk), data: null },
+  ]);
+  return new HttpResponse('', { status: 204 });
+}
+
 export async function save(request, kwargs, ctx) {
   const groups = request.groups || [];
   const receipts = ctx.client.create_dataset('receipts/');
@@ -92,6 +112,20 @@ export async function fragmentContext(node, ctx) {
   const lines = ctx.client.create_dataset('lines/');
   await receipts.browse();
   await lines.browse();
+  if (pk == null) {
+    const rows = receipts.cached().map((receipt) => ({
+      ...receipt,
+      lines: lines.cached().filter((line) => line.receipt === receipt.id),
+    }));
+    const filter = node.getAttribute('data-filter') || '';
+    const shown = filter === 'november'
+      ? rows.filter((row) => row.month === '2026-11')
+      : filter === 'blue-bottle'
+        ? rows.filter((row) => row.payee === 'Blue Bottle')
+        : rows;
+    const total = shown.reduce((sum, row) => sum + Number(row.amount || 0), 0).toFixed(2);
+    return { receipts: shown, occurrence, filter, total };
+  }
   const receipt = receipts.peek(pk) || await receipts.read(pk);
   const receiptLines = lines.cached().filter((line) => line.receipt === receipt.id);
   const editor = editorFor(ctx, occurrence, receipt.id);

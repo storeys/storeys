@@ -115,7 +115,9 @@ export class Browser {
     const selector = response.target || targetHint || this.defaultTarget;
     const update = () => this._replace(response, selector);
     const doc = this._document();
-    if (typeof doc.startViewTransition !== 'function') {
+    // Fragment fill rewrites the swapped HTML immediately, so a view transition
+    // started here is skipped by the next navigation.
+    if (this.fragments || typeof doc.startViewTransition !== 'function') {
       update();
     } else {
       await doc.startViewTransition(update).updateCallbackDone;

@@ -22,6 +22,10 @@ export class Fragments {
       for (const type of ['added', 'updated', 'removed']) {
         this._releases.push(dataset.bind(type, (pk, record, event) => {
           this.invalidate(dataset.urlFor(pk), event);
+          if (record?.receipt != null) this.invalidate(`/api/receipts/${record.receipt}/`, event);
+          const membership = type === 'added' || type === 'removed'
+            || (event?.previous && (event.previous.payee !== record?.payee || event.previous.month !== record?.month));
+          if (membership) this.invalidate('/api/receipts/', event);
         }));
       }
     }
@@ -67,8 +71,15 @@ export class Fragments {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
     const incoming = parsed.body.firstElementChild;
     if (!incoming) return node;
+    const drafts = this._captureDrafts(node);
     this._preserveDrafts(node, incoming);
     node.replaceWith(incoming);
+    if (incoming.querySelector('[data-source][data-template]')) {
+      for (const child of [...incoming.querySelectorAll('[data-source][data-template]')]) {
+        if (child !== incoming) await this.refresh(child);
+      }
+    }
+    this._restoreDrafts(incoming, drafts);
     return incoming;
   }
 
@@ -99,6 +110,32 @@ export class Fragments {
     if (sources.some((source) => sameUrl(own, source))) return true;
     const depends = String(node.getAttribute('data-depends') || '').split(/\s+/).filter(Boolean);
     return depends.some((dep) => sources.some((source) => sameUrl(dep, source)));
+  }
+
+  _captureDrafts(node) {
+    return [...node.querySelectorAll('[data-draft] input, [data-draft] select, [data-draft] textarea')].map((control) => ({
+      occurrence: control.closest('[data-occurrence]')?.getAttribute('data-occurrence') || '',
+      source: control.closest('[data-source]')?.getAttribute('data-source') || '',
+      name: control.getAttribute('name') || '',
+      value: control.value,
+      checked: control.checked,
+    }));
+  }
+
+  _restoreDrafts(node, drafts) {
+    for (const draft of drafts) {
+      if (!draft.name) continue;
+      const host = [...node.querySelectorAll('[data-occurrence]')].find((entry) => (
+        entry.getAttribute('data-occurrence') === draft.occurrence
+        && (!draft.source || entry.getAttribute('data-source') === draft.source || entry.querySelector(`[data-source="${cssEscape(draft.source)}"]`))
+      )) || node;
+      const scope = draft.source ? `[data-source="${cssEscape(draft.source)}"]` : '';
+      const control = host.querySelector(`${scope} [name="${cssEscape(draft.name)}"]`.trim())
+        || host.querySelector(`[name="${cssEscape(draft.name)}"]`);
+      if (!control) continue;
+      control.value = draft.value;
+      if (draft.checked != null) control.checked = draft.checked;
+    }
   }
 
   _preserveDrafts(current, incoming) {

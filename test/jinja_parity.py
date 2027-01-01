@@ -18,8 +18,10 @@ from jinja2 import Environment
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 RECEIPTS = [
-    {"id": 1, "title": "Coffee", "amount": "4.50", "month": "2026-11"},
-    {"id": 2, "title": "Paper", "amount": "12.00", "month": "2026-10"},
+    {"id": 1, "title": "Coffee", "payee": "Blue Bottle", "amount": "4.50", "month": "2026-11",
+     "lines": [{"id": 11, "account": 45, "amount": "4.00"}, {"id": 12, "account": 67, "amount": "0.50"}]},
+    {"id": 2, "title": "Paper", "payee": "Office Depot", "amount": "12.00", "month": "2026-10",
+     "lines": [{"id": 21, "account": 20, "amount": "12.00"}]},
 ]
 
 
@@ -68,6 +70,9 @@ def environment(**options):
 receipt_urls = (
     [
         path("", noop, name="list"),
+        path("batch/", noop, name="batch"),
+        path("<int:pk>/edit/", noop, name="edit"),
+        path("<int:pk>/splits/", noop, name="splits"),
         path("<int:pk>/", noop, name="detail"),
         re_path(r"^by-month/(?P<year>[0-9]{4})-(?P<month>[0-9]{2})/$", noop, name="by-month"),
     ],
@@ -102,8 +107,20 @@ def main():
 
     pages = {
         "/": ("app/index.html", {}),
-        "/receipts/": ("receipts/list.html", {"receipts": RECEIPTS}),
+        "/receipts/": ("receipts/list.html", {
+            "receipts": RECEIPTS,
+            "november": [RECEIPTS[0]],
+            "blueBottle": [RECEIPTS[0]],
+        }),
         "/receipts/1/": ("receipts/detail.html", {"receipt": RECEIPTS[0]}),
+    }
+    row_context = {
+        "receipt": RECEIPTS[0],
+        "occurrence": "register",
+        "editing": False,
+        "splitsOpen": False,
+        "draft": {"payee": "Blue Bottle"},
+        "formId": "receipt-1-register",
     }
     rendered = json.loads(subprocess.check_output(["node", str(HERE / "test" / "render_pages.js")]))
     ok = True
@@ -116,6 +133,14 @@ def main():
         if not same:
             print("  django: ", django_html)
             print("  storeys:", storeys_html)
+    django_row = norm(render_to_string("receipts/row.html", row_context))
+    storeys_row = json.loads(subprocess.check_output(["node", str(HERE / "test" / "render_row.js")]))
+    same_row = django_row == norm(storeys_row)
+    ok = ok and same_row
+    print(f"{'row.html':16} {'same' if same_row else 'DIFFERENT'}")
+    if not same_row:
+        print("  django: ", django_row)
+        print("  storeys:", norm(storeys_row))
     return 0 if ok else 1
 
 

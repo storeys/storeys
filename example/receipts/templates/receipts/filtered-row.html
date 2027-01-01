@@ -1,6 +1,6 @@
 <article data-source="/api/receipts/{{ receipt.id }}/"
          data-template="receipts/filtered-row.html"
-         data-occurrence="november"
+         data-occurrence="{{ occurrence }}"
          data-depends="{% for line in receipt.lines %}/api/lines/{{ line.id }}/{% if not loop.last %} {% endif %}{% endfor %}">
   <p class="payee">{{ receipt.payee }}</p>
   <p>{{ receipt.title }} · {{ receipt.amount }}</p>
@@ -18,9 +18,11 @@
       <fieldset data-source="/api/lines/{{ line.id }}/">
         <label>Account <input name="account" value="{{ line.account }}"></label>
         <label>Amount <input name="amount" value="{{ line.amount }}"></label>
+        <a href="/receipts/lines/{{ line.id }}/remove/">Remove split</a>
       </fieldset>
       {% endfor %}
     {% endif %}
+    <a href="/receipts/{{ receipt.id }}/lines/add/">Add split</a>
     <button type="submit">Save</button>
     <button type="button" data-cancel>Cancel</button>
   </form>
