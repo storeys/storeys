@@ -86,6 +86,12 @@
       await waitFor(() => location.hash === '#note/1/' && document.querySelector('#note')?.textContent?.includes('Coffee'));
       report(`hash ${location.hash} note=${document.querySelector('#note').textContent.trim()}`);
       history.back();
+      await waitFor(() => location.pathname === '/receipts/1/' && location.hash === '' && !document.querySelector('#note')?.textContent?.trim());
+      report(`back-note ${location.pathname} note=${document.querySelector('#note')?.textContent?.trim() || ''}`);
+      history.forward();
+      await waitFor(() => location.hash === '#note/1/' && document.querySelector('#note')?.textContent?.includes('Coffee'));
+      report(`forward ${location.hash} note=${document.querySelector('#note').textContent.trim()}`);
+      history.back();
       await waitFor(() => location.pathname === '/receipts/1/' && location.hash === '');
       history.back();
       await waitFor(() => location.pathname === '/receipts/' && document.querySelectorAll('#main li').length === 2);

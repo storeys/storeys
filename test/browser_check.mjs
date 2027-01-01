@@ -33,6 +33,8 @@ try {
   console.log(text || '(self-test did not finish)');
   const ok = text.includes('detail /receipts/1/ h1=Coffee')
     && text.includes('hash #note/1/ note=Note for Coffee')
+    && text.includes('back-note /receipts/1/ note=')
+    && text.includes('forward #note/1/ note=Note for Coffee')
     && text.includes('back /receipts/ items=2');
   process.exitCode = ok ? 0 : 1;
 } catch (err) {

@@ -33,6 +33,7 @@ export class Browser {
     this.listening = false;
     this._path = null;
     this._hash = null;
+    this._hashTarget = null;
     this.fragments = null;
   }
 
@@ -239,7 +240,10 @@ export class Browser {
     if (path === this._path) {
       if (hash === (this._hash || '')) return;
       if (hash && this._ownsHash(hash)) this._renderHash(hash, { push: false });
-      else this._hash = hash;
+      else {
+        this._clearHashTarget();
+        this._hash = hash;
+      }
       return;
     }
     this.go(path, { push: false, hash: this._ownsHash(hash) ? hash : '' });
@@ -248,6 +252,7 @@ export class Browser {
   async _renderHash(hash, { push = false } = {}) {
     const bare = String(hash || '').replace(/^#/, '');
     if (!bare) {
+      this._clearHashTarget();
       this._hash = '';
       return null;
     }
@@ -264,6 +269,7 @@ export class Browser {
     if (!response.target) {
       throw new Error('A hash fragment view must set target so it does not replace the page');
     }
+    this._hashTarget = response.target;
     if (response.status !== 204) await this.swap(response);
     if (push) {
       this._writeHistory(new URL(view.location.href), { push: true, replace: false, hash: `#${bare}` });
@@ -284,6 +290,13 @@ export class Browser {
     } catch {
       return false;
     }
+  }
+
+  _clearHashTarget() {
+    if (!this._hashTarget) return;
+    const node = this._document().querySelector(this._hashTarget);
+    if (node) node.replaceChildren();
+    this._hashTarget = null;
   }
 
   _writeHistory(url, { push, replace, hash = '' }) {
