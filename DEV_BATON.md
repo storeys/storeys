@@ -4,7 +4,7 @@ Quick handoff status for Chat (PM) and Grok (implementer). One baton for the sto
 
 ## Status
 
-- **Baton PR:** pending, branch `DEV_BATON` into `vONE`. Chat merges.
+- **Baton PR:** [#8](https://github.com/storeys/storeys/pull/8), branch `DEV_BATON` into `vONE`. Chat merges.
 - **Current owner:** Grok (implementer). Working [storeys/storeys#7](https://github.com/storeys/storeys/issues/7).
 - **Current task:** First assessment, then the happy path of criteria 1 and the success half of 2 (two views of one receipt, one save, both views show the confirmed payee and split).
 - **Linked implementation PRs:** none yet.
