@@ -1,14 +1,16 @@
 source: https://github.com/storeys/dataset.js
 branch: cursor/promise-batch-client-202a
-sha: 7683e29a24ddf895f09aaf90802aa7ae93805a91
+sha: e25fab5d0458936736d1c4dec7a31d7ce679c19e
 pr: https://github.com/storeys/dataset.js/pull/2
 
 Refresh this copy from a dataset.js checkout at the revision storeys should exercise:
 
-  SHA=7683e29a24ddf895f09aaf90802aa7ae93805a91
+  SHA=e25fab5d0458936736d1c4dec7a31d7ce679c19e
   git -C /path/to/dataset.js fetch origin "$SHA"
   git -C /path/to/dataset.js checkout "$SHA"
   mkdir -p vendor/dataset.js/src
   cp /path/to/dataset.js/src/{index,client,dataset,errors,memory,rest,shared}.js vendor/dataset.js/src/
   cp /path/to/dataset.js/package.json vendor/dataset.js/package.json
+  # The vendor index does not re-export example/transport.js. The receipts
+  # demo uses example/receipts/transport.js.
   # then update the sha line in this file

@@ -47,7 +47,10 @@ export function commitBatch(client, ops, results) {
         previous,
       }));
     } else {
-      const pk = result.data?.[dataset.pkField] ?? pkFromUrl(result.url);
+      if (!isRecord(result.data, dataset.pkField)) {
+        throw new TypeError(`batch ${result.method} ${result.url} needs a confirmed record`);
+      }
+      const pk = result.data[dataset.pkField];
       const previous = dataset.peek(pk);
       dataset._records.set(String(pk), clone(result.data));
       pending.push(() => dataset._emit('updated', pk, clone(result.data), {
@@ -93,6 +96,25 @@ export function slashResource(resource) {
 
 export function clone(value) {
   return value == null ? value : structuredClone(value);
+}
+
+export function isRecord(value, pkField = 'id') {
+  return Boolean(
+    value
+    && typeof value === 'object'
+    && !Array.isArray(value)
+    && value[pkField] != null,
+  );
+}
+
+export function writePayload(result, pkField = 'id') {
+  if (isRecord(result?.data, pkField)) return result.data;
+  if (isRecord(result, pkField) && !isWriteEnvelope(result)) return result;
+  return null;
+}
+
+function isWriteEnvelope(result) {
+  return result.method != null || result.index != null || (result.status != null && result.url != null);
 }
 
 export function coercePk(pk) {
