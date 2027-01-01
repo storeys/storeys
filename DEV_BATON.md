@@ -11,8 +11,8 @@ Keep implementation details and review findings on the PR they belong to.
 - **Current task:** Storeys #7 and dataset.js #2. Thomas corrected the earlier handoff: Grok continues both. django-storeys #17 is complete on `vONE` as `3619e3f`. #16 remains separate.
 - **Linked implementation PRs:**
   - [dataset.js#2](https://github.com/storeys/dataset.js/pull/2) head `e25fab5d0458936736d1c4dec7a31d7ce679c19e`
-  - [storeys#9](https://github.com/storeys/storeys/pull/9) head `8369d3ce3b4fc144fd951d1f69c904193d43a82c`
-- **Last checks:** dataset.js `npm test` 15/15, including PATCH/PUT/POST with 204, empty body, and a full record. storeys `npm test` 90/90. Jinja/Nunjucks list render matches with loop includes. `npm run test:browser` reloads `/receipts/` and shows Blue Bottle. Receipts happy, reject, collection, and refresh/caret passed. Chrome launch now waits on `DevToolsActivePort` and retries once.
+  - [storeys#9](https://github.com/storeys/storeys/pull/9) head `f8b0c250875e466715bb638a7b6096281befa799`
+- **Last checks:** dataset.js `npm test` 15/15. storeys `npm test` 91/91. Hosted CI on `f8b0c25` passed, including the first Splits click and a `/receipts/` reload. Optional includes match Jinja.
 
 ## Rules
 
