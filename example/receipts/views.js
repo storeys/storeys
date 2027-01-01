@@ -81,20 +81,32 @@ export async function save(request, kwargs, ctx) {
   const originals = originalsFromGroups(groups, (source) => readOriginal(source, receipts, lines));
   const operations = changedOperations(groups, originals);
   const occurrence = occurrenceOf(request);
+  let committed = false;
   try {
     if (operations.length) {
       const result = await ctx.client.batch(operations);
       if (typeof globalThis !== 'undefined') globalThis.__storeysLastBatch = operations;
       void result;
     }
+    committed = true;
     await closeEditor(ctx, occurrence);
     if (ctx.fragments) {
+      if (typeof globalThis !== 'undefined' && globalThis.__storeysFailRefresh) {
+        throw new Error('Refresh failed after commit');
+      }
       for (const op of operations) ctx.fragments.invalidate(op.url);
       if (occurrence?.source) ctx.fragments.invalidate(occurrence.source);
       await ctx.fragments.flush();
     }
     return new HttpResponse('', { status: 204 });
   } catch (err) {
+    if (committed) {
+      const note = document.createElement('p');
+      note.className = 'refresh-error';
+      note.textContent = 'Saved. The page could not refresh. Reload to see the confirmed values.';
+      document.querySelector('#main')?.prepend(note);
+      return new HttpResponse('', { status: 204 });
+    }
     await keepDraft(ctx, occurrence, groups, err);
     if (ctx.fragments && occurrence?.node) {
       const next = await ctx.fragments.refresh(occurrence.node);

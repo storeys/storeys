@@ -65,6 +65,13 @@ export class Fragments {
     if (!node?.isConnected && node?.ownerDocument !== this._document() && !this.root.contains?.(node)) {
       // Detached test nodes are still refreshable.
     }
+    const view = this._document().defaultView;
+    const active = this._document().activeElement;
+    const caret = active && typeof active.selectionStart === 'number'
+      ? { start: active.selectionStart, end: active.selectionEnd }
+      : null;
+    const scroll = view ? { x: view.scrollX, y: view.scrollY } : null;
+    const activeKey = active ? this._controlKey(active) : null;
     const template = node.getAttribute('data-template');
     const context = await this.contextFor(node, this);
     const html = await this.engine.render(template, context);
@@ -80,7 +87,35 @@ export class Fragments {
       }
     }
     this._restoreDrafts(incoming, drafts);
+    if (activeKey) {
+      const next = this._findControl(activeKey);
+      if (next) {
+        next.focus();
+        if (caret && typeof next.setSelectionRange === 'function') {
+          next.setSelectionRange(caret.start, caret.end);
+        }
+      }
+    }
+    if (view && scroll) view.scrollTo(scroll.x, scroll.y);
     return incoming;
+  }
+
+  _controlKey(control) {
+    if (!control?.getAttribute) return null;
+    return {
+      occurrence: control.closest('[data-occurrence]')?.getAttribute('data-occurrence') || '',
+      source: control.closest('[data-source]')?.getAttribute('data-source') || '',
+      name: control.getAttribute('name') || control.id || '',
+    };
+  }
+
+  _findControl(key) {
+    const hosts = [...this._document().querySelectorAll('[data-occurrence]')];
+    const host = hosts.find((entry) => entry.getAttribute('data-occurrence') === key.occurrence) || this._document();
+    const scope = key.source ? `[data-source="${cssEscape(key.source)}"] ` : '';
+    return host.querySelector(`${scope}[name="${cssEscape(key.name)}"]`)
+      || host.querySelector(`[name="${cssEscape(key.name)}"]`)
+      || (key.name ? this._document().getElementById(key.name) : null);
   }
 
   async refreshAll() {
