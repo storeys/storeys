@@ -103,7 +103,7 @@ class _NunjucksLoader {
       return;
     }
     const finish = (src) => {
-      if (typeof src !== 'string') callback(new Error(`Template "${name}" not found`));
+      if (typeof src !== 'string') callback(null, null);
       else {
         if (this.cacheTemplates) this.sources.set(name, src);
         callback(null, { src, path: name, noCache: !this.cacheTemplates });

@@ -92,10 +92,13 @@ async function runDemo(devtoolsPort, pagePort) {
   await send('Page.navigate', { url: `http://127.0.0.1:${pagePort}/example/index.html` });
   await waitFor(evaluate, `document.querySelector('#main h1')?.textContent === 'Welcome'`);
   await evaluate(`document.querySelector('nav a[href="/receipts/"]').click()`);
-  await waitFor(evaluate, `document.querySelector('[data-occurrence="payee"] .payee')`);
+  await waitFor(evaluate, `document.querySelector('[data-occurrence="register"][data-source="/api/receipts/1/"] a[href="/receipts/1/splits/"]')`);
 
-  await evaluate(`document.querySelector('[data-occurrence="register"] a[href="/receipts/1/splits/"]').click()`);
-  await waitFor(evaluate, `document.querySelector('[data-occurrence="register"] a[href="/receipts/1/lines/add/"]')`);
+  await evaluate(`document.querySelector('[data-occurrence="register"][data-source="/api/receipts/1/"] a[href="/receipts/1/splits/"]').click()`);
+  await waitFor(evaluate, `document.querySelector('[data-occurrence="register"][data-source="/api/receipts/1/"] a[href="/receipts/1/lines/add/"]')`);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const stayedOpen = await evaluate(`!!document.querySelector('[data-occurrence="register"][data-source="/api/receipts/1/"] a[href="/receipts/1/lines/add/"]')`);
+  if (!stayedOpen) throw new Error('the first Splits click did not keep the editor open');
   await evaluate(`document.querySelector('[data-occurrence="register"] a[href="/receipts/1/lines/add/"]').click()`);
   await waitFor(evaluate, `document.querySelector('[data-occurrence="register"]')?.getAttribute('data-depends')?.split(/\\s+/).filter(Boolean).length === 3 && document.querySelector('[data-occurrence="november"]')?.getAttribute('data-depends')?.split(/\\s+/).filter(Boolean).length === 3`);
 

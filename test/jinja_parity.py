@@ -142,7 +142,46 @@ def main():
     if not same_row:
         print("  django: ", django_row)
         print("  storeys:", norm(storeys_row))
-    return 0 if ok else 1
+    include_ok = check_includes()
+    return 0 if ok and include_ok else 1
+
+
+def check_includes():
+    from jinja2 import DictLoader, Environment
+
+    sources = {
+        "optional.html": 'A{% include "absent.html" ignore missing %}B',
+        "required.html": '{% include "absent.html" %}',
+        "present.html": 'A{% include "part.html" ignore missing %}B',
+        "part.html": "part",
+        "broken-parent.html": '{% include "broken.html" ignore missing %}',
+        "broken.html": "{{ boom() }}",
+    }
+
+    def boom():
+        raise RuntimeError("broken include")
+
+    jinja = Environment(loader=DictLoader(sources))
+    jinja.globals["boom"] = boom
+    storeys = json.loads(subprocess.check_output(["node", str(HERE / "test" / "render_includes.js")]))
+    ok = True
+    for name, expect in (
+        ("optional.html", "AB"),
+        ("present.html", "ApartB"),
+    ):
+        same = jinja.get_template(name).render() == expect and storeys[name] == expect
+        ok = ok and same
+        print(f"{name:16} {'same' if same else 'DIFFERENT'}")
+    for name in ("required.html", "broken-parent.html"):
+        django_failed = False
+        try:
+            jinja.get_template(name).render()
+        except Exception:
+            django_failed = True
+        same = django_failed and storeys[name] == "error"
+        ok = ok and same
+        print(f"{name:16} {'same' if same else 'DIFFERENT'}")
+    return ok
 
 
 if __name__ == "__main__":
