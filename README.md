@@ -27,6 +27,7 @@ storeys/
   offline/                 cache, outbox, connectivity, service worker
 example/                   a receipts app in that shape, including hashes.js and offline.html
 vendor/nunjucks-esm.js     import-map target for nunjucks' UMD build
+vendor/dataset.js/         pinned dataset.js revision for the no-bundler example
 ```
 
 An application looks like a Django project:

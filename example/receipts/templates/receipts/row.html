@@ -1,0 +1,40 @@
+<table data-source="/api/receipts/{{ receipt.id }}/"
+       data-template="receipts/row.html"
+       data-occurrence="register"
+       data-depends="{% for line in receipt.lines %}/api/lines/{{ line.id }}/{% if not loop.last %} {% endif %}{% endfor %}">
+  <tbody>
+  <tr>
+    <td class="payee">{{ receipt.payee }}</td>
+    <td>{{ receipt.title }}</td>
+    <td>{{ receipt.amount }}</td>
+    <td class="splits">{% for line in receipt.lines %}{{ line.account }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+    <td>
+      <a href="{{ url('receipts:detail', pk=receipt.id) }}">Open</a>
+      <a href="{{ url('receipts:edit', pk=receipt.id) }}">Edit</a>
+      <a href="{{ url('receipts:splits', pk=receipt.id) }}">Splits</a>
+    </td>
+  </tr>
+  {% if editing %}
+  <tr>
+    <td colspan="4">
+      <form method="post" action="{{ url('receipts:batch') }}" data-dataset id="{{ formId }}">
+        {{ csrf_input() }}
+        <fieldset data-source="/api/receipts/{{ receipt.id }}/">
+          <label>Payee <input name="payee" value="{{ draft.payee }}"></label>
+        </fieldset>
+        {% if splitsOpen %}
+          {% for line in receipt.lines %}
+          <fieldset data-source="/api/lines/{{ line.id }}/">
+            <label>Account <input name="account" value="{{ line.account }}"></label>
+            <label>Amount <input name="amount" value="{{ line.amount }}"></label>
+          </fieldset>
+          {% endfor %}
+        {% endif %}
+        <button type="submit">Save</button>
+        <button type="button" data-cancel>Cancel</button>
+      </form>
+    </td>
+  </tr>
+  {% endif %}
+  </tbody>
+</table>

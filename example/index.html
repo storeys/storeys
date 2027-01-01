@@ -21,7 +21,8 @@
   <pre id="selftest" hidden></pre>
   <script type="module">
     import { Storeys } from '../storeys/index.js';
-    import settings from './settings.js';
+    import settings, { transport } from './settings.js';
+    window.__receiptsTransport = transport;
 
     const log = [];
     const report = (line) => {
@@ -49,6 +50,16 @@
     ).start();
 
     const browser = app.listen();
+    document.addEventListener('input', (event) => {
+      if (event.target?.id !== 'payee-search') return;
+      const q = event.target.value.trim().toLowerCase();
+      const hits = [...document.querySelectorAll('#main .payee')]
+        .filter((node) => !q || node.textContent.toLowerCase().includes(q));
+      const box = document.getElementById('search-hit');
+      if (!box) return;
+      box.hidden = !q;
+      box.textContent = hits.map((node) => node.textContent).join(', ');
+    });
     const selftest = new URLSearchParams(location.search).has('selftest');
     if (selftest) {
       try {

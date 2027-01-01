@@ -12,6 +12,9 @@ export class HttpRequest {
     this.headers = new Headers(headers);
     this.user = null;
     this.resolverMatch = null;
+    this.occurrence = null;
+    this.groups = null;
+    this.submitter = null;
   }
 
   get isFragment() {

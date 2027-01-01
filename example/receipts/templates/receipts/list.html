@@ -7,4 +7,19 @@
 {% endfor %}
 </ul>
 <a href="{{ url('receipts:by-month', year='2026', month='11') }}">November</a>
+
+<form method="get" action="{{ url('receipts:list') }}" data-search>
+  <label>Search payee <input name="q" id="payee-search"></label>
+</form>
+<p id="search-hit" hidden></p>
+
+<h2>Register</h2>
+{% for receipt in receipts %}
+  <table data-source="/api/receipts/{{ receipt.id }}/" data-template="receipts/row.html" data-occurrence="register"></table>
+{% endfor %}
+
+<h2>November</h2>
+{% for receipt in november %}
+  <article data-source="/api/receipts/{{ receipt.id }}/" data-template="receipts/filtered-row.html" data-occurrence="november"></article>
+{% endfor %}
 {% endblock %}

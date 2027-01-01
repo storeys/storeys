@@ -1,0 +1,14 @@
+source: https://github.com/storeys/dataset.js
+branch: cursor/promise-batch-client-202a
+sha: 7683e29a24ddf895f09aaf90802aa7ae93805a91
+pr: https://github.com/storeys/dataset.js/pull/2
+
+Refresh this copy from a dataset.js checkout at the revision storeys should exercise:
+
+  SHA=7683e29a24ddf895f09aaf90802aa7ae93805a91
+  git -C /path/to/dataset.js fetch origin "$SHA"
+  git -C /path/to/dataset.js checkout "$SHA"
+  mkdir -p vendor/dataset.js/src
+  cp /path/to/dataset.js/src/{index,client,dataset,errors,memory,rest,shared}.js vendor/dataset.js/src/
+  cp /path/to/dataset.js/package.json vendor/dataset.js/package.json
+  # then update the sha line in this file

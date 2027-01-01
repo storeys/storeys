@@ -12,6 +12,8 @@ export { WriteQueue } from './offline/queue.js';
 export { clearShellCache, registerCache, setShellIdentity, shellForServiceWorker } from './offline/register.js';
 export { IndexedDbStore, MemoryStore } from './offline/store.js';
 export { Browser, navigationFor } from './browser.js';
+export { Fragments } from './fragments.js';
+export { applyErrors, changedOperations, collectForm, originalsFromGroups } from './forms.js';
 export {
   Http404,
   HttpRequest,
