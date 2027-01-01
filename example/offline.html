@@ -1,0 +1,95 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>storeys offline</title>
+  <script src="../node_modules/nunjucks/browser/nunjucks.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "nunjucks": "../vendor/nunjucks-esm.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <main id="main">loading…</main>
+  <pre id="selftest"></pre>
+  <script type="module">
+    import { Browser } from '../storeys/browser.js';
+    import { Storeys } from '../storeys/index.js';
+    import { DataClient } from '../storeys/data/client.js';
+    import { Connectivity } from '../storeys/offline/connectivity.js';
+    import { OfflineData } from '../storeys/offline/data.js';
+    import { registerCache, shellForServiceWorker } from '../storeys/offline/register.js';
+    import { IndexedDbStore } from '../storeys/offline/store.js';
+    import settings from './settings.js';
+
+    const log = [];
+    const report = (line) => {
+      log.push(line);
+      document.getElementById('selftest').textContent = log.join('\n');
+    };
+    addEventListener('error', (event) => report(`ERROR ${event.message}`));
+    addEventListener('unhandledrejection', (event) => {
+      const reason = event.reason;
+      report(`REJECT ${reason && (reason.stack || reason.message || reason)}`);
+    });
+
+    const urls = [
+      'offline.html',
+      'app/templates/app/base.html',
+      'app/templates/app/index.html',
+      'receipts/templates/receipts/list.html',
+      'receipts/templates/receipts/detail.html',
+      'receipts/templates/receipts/note.html',
+    ].map((path) => new URL(path, import.meta.url).href);
+
+    const store = new IndexedDbStore({ name: 'storeys-offline-demo' });
+    await store.clear();
+    const connectivity = new Connectivity().start();
+    const data = new OfflineData({
+      identity: 'ada',
+      transport: new DataClient(),
+      store,
+      connectivity,
+      shell: shellForServiceWorker(),
+    }).start();
+    await registerCache({
+      script: new URL('./sw.js', import.meta.url).href,
+      urls,
+      identity: 'ada',
+    });
+
+    const app = await new Storeys(
+      { ...settings, fetchUser: async () => ({ isAuthenticated: true }) },
+      {
+        data,
+        appRoot: new URL('./', import.meta.url).pathname,
+        readSource: async (path) => {
+          const res = await fetch(path);
+          if (!res.ok) throw new Error(`${res.status} ${path}`);
+          return res.text();
+        },
+      },
+    ).start();
+
+    await data.get('/api/receipts/');
+    const browser = new Browser(app.handler).listen();
+    await browser.go('/receipts/', { push: false, replace: true });
+
+    window.__storeys = {
+      go: (url) => browser.go(url),
+      post: (path, body) => data.post(path, body),
+      get: (path) => data.get(path),
+      queue: () => data.queue.list(),
+      online: () => connectivity.online,
+      identity: () => data.identity,
+      clear: () => data.clear(),
+      rotate: (id) => data.rotate(id),
+      cacheNames: () => caches.keys(),
+    };
+    report(`ready items=${document.querySelectorAll('#main li').length} sw=${Boolean(navigator.serviceWorker.controller)}`);
+  </script>
+</body>
+</html>

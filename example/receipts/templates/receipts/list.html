@@ -1,0 +1,10 @@
+{% extends "app/base.html" %}
+{% block title %}Receipts{% endblock %}
+{% block content %}
+<ul>
+{% for r in receipts %}
+  <li><a href="{{ url('receipts:detail', pk=r.id) }}">{{ r.title }}</a> {{ r.amount }}</li>
+{% endfor %}
+</ul>
+<a href="{{ url('receipts:by-month', year='2026', month='11') }}">November</a>
+{% endblock %}

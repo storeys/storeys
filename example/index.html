@@ -1,0 +1,94 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>storeys</title>
+  <script src="../node_modules/nunjucks/browser/nunjucks.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "nunjucks": "../vendor/nunjucks-esm.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <nav>
+    <a href="/">Home</a>
+    <a href="/receipts/">Receipts</a>
+  </nav>
+  <main id="main">loading…</main>
+  <pre id="selftest" hidden></pre>
+  <script type="module">
+    import { Storeys } from '../storeys/index.js';
+    import settings from './settings.js';
+
+    const log = [];
+    const report = (line) => {
+      log.push(line);
+      const node = document.getElementById('selftest');
+      node.hidden = false;
+      node.textContent = log.join('\n');
+    };
+    addEventListener('error', (event) => report(`ERROR ${event.message}`));
+    addEventListener('unhandledrejection', (event) => {
+      const reason = event.reason;
+      report(`REJECT ${reason && (reason.stack || reason.message || reason)}`);
+    });
+
+    const app = await new Storeys(
+      { ...settings, fetchUser: async () => ({ isAuthenticated: true }) },
+      {
+        appRoot: new URL('./', import.meta.url).pathname,
+        readSource: async (path) => {
+          const res = await fetch(path);
+          if (!res.ok) throw new Error(`${res.status} ${path}`);
+          return res.text();
+        },
+      },
+    ).start();
+
+    const browser = app.listen();
+    const selftest = new URLSearchParams(location.search).has('selftest');
+    if (selftest) {
+      try {
+        await runSelfTest(browser);
+      } catch (err) {
+        report(`FAIL ${err.message}`);
+      }
+    } else {
+      await browser.go('/', { push: false, replace: false });
+    }
+
+    async function runSelfTest(browser) {
+      const res = await browser.go('/receipts/', { push: false, replace: true });
+      report(`list ${res.status} ${document.querySelectorAll('#main li').length} items`);
+      document.querySelector('#main a[href="/receipts/1/"]').click();
+      await waitFor(() => location.pathname === '/receipts/1/' && document.querySelector('#main h1'));
+      report(`detail ${location.pathname} h1=${document.querySelector('#main h1')?.textContent}`);
+      document.querySelector('#main a[href="#note/1/"]').click();
+      await waitFor(() => location.hash === '#note/1/' && document.querySelector('#note')?.textContent?.includes('Coffee'));
+      report(`hash ${location.hash} note=${document.querySelector('#note').textContent.trim()}`);
+      history.back();
+      await waitFor(() => location.pathname === '/receipts/1/' && location.hash === '');
+      history.back();
+      await waitFor(() => location.pathname === '/receipts/' && document.querySelectorAll('#main li').length === 2);
+      report(`back ${location.pathname} items=${document.querySelectorAll('#main li').length}`);
+      report(`viewTransitions ${typeof document.startViewTransition}`);
+      report(`URLPattern ${typeof URLPattern}`);
+    }
+
+    function waitFor(predicate, timeout = 4000) {
+      const start = Date.now();
+      return new Promise((resolve, reject) => {
+        const tick = () => {
+          if (predicate()) resolve();
+          else if (Date.now() - start > timeout) reject(new Error('timed out'));
+          else setTimeout(tick, 20);
+        };
+        tick();
+      });
+    }
+  </script>
+</body>
+</html>

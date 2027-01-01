@@ -1,0 +1,11 @@
+{% extends "app/base.html" %}
+{% block title %}{{ receipt.title }}{% endblock %}
+{% block content %}
+<h1>{{ receipt.title }}</h1>
+<p><a href="{{ hashurl('note', pk=receipt.id) }}">Note</a></p>
+<aside id="note"></aside>
+<form method="post" data-server action="{{ url('receipts:detail', pk=receipt.id) }}">
+  {{ csrf_input() }}
+  <input name="memo">
+</form>
+{% endblock %}
