@@ -1,0 +1,6 @@
+<section data-source="/api/receipts/" data-template="receipts/register.html" data-occurrence="register-list" data-filter="">
+{% for receipt in receipts %}
+  {% include "receipts/row.html" %}
+{% endfor %}
+<p class="total">Total {{ total }}</p>
+</section>

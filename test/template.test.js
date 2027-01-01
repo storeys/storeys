@@ -44,6 +44,30 @@ test('template names cannot climb out of the app directory', async () => {
   await assert.rejects(() => engine.render('../secret.html', {}), /Unsafe template name/);
 });
 
+test('an absent optional include renders nothing, and a required miss fails', async () => {
+  const engine = new TemplateEngine({
+    loader: {
+      getCompiled() { return null; },
+      async getSource(name) {
+        if (name === 'optional.html') return 'A{% include "absent.html" ignore missing %}B';
+        if (name === 'required.html') return '{% include "absent.html" %}';
+        if (name === 'present.html') return 'A{% include "part.html" ignore missing %}B';
+        if (name === 'part.html') return 'part';
+        if (name === 'broken-parent.html') return '{% include "broken.html" ignore missing %}';
+        if (name === 'broken.html') return '{{ boom() }}';
+        return null;
+      },
+    },
+  });
+  engine.addGlobal('boom', () => {
+    throw new Error('broken include');
+  });
+  assert.equal(await engine.render('optional.html'), 'AB');
+  assert.equal(await engine.render('present.html'), 'ApartB');
+  await assert.rejects(() => engine.render('required.html'), /absent\.html/);
+  await assert.rejects(() => engine.render('broken-parent.html'), /broken include/);
+});
+
 test('csrf_input escapes the token', async () => {
   const engine = new TemplateEngine({
     loader: {

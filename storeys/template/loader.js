@@ -19,19 +19,27 @@ export class AppDirsLoader {
     return this.compiled?.[name] ?? null;
   }
 
-  async getSource(name) {
+  getSource(name) {
     checkTemplateName(name);
     if (!this.readSource) return null;
-    for (const app of this.apps) {
-      const file = `${this.appRoot}${app}/templates/${name}`;
+    const readApp = (index) => {
+      if (index >= this.apps.length) return null;
+      const file = `${this.appRoot}${this.apps[index]}/templates/${name}`;
+      let src;
       try {
-        const src = await this.readSource(file);
-        if (typeof src === 'string') return src;
+        src = this.readSource(file);
       } catch {
-        // A missing file is how the search moves on to the next app.
+        return readApp(index + 1);
       }
-    }
-    return null;
+      if (src && typeof src.then === 'function') {
+        return src.then(
+          (value) => (typeof value === 'string' ? value : readApp(index + 1)),
+          () => readApp(index + 1),
+        );
+      }
+      return typeof src === 'string' ? src : readApp(index + 1);
+    };
+    return readApp(0);
   }
 }
 

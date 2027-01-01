@@ -18,6 +18,8 @@
 // Everything else, including a cross-origin action, is left to the browser so
 // the real request still happens. The client never treats that as optional security.
 
+import { Fragments } from './fragments.js';
+import { collectForm } from './forms.js';
 import { HttpRequest } from './http.js';
 
 export class Browser {
@@ -31,6 +33,8 @@ export class Browser {
     this.listening = false;
     this._path = null;
     this._hash = null;
+    this._hashTarget = null;
+    this.fragments = null;
   }
 
   start() {
@@ -46,10 +50,11 @@ export class Browser {
     this.root.addEventListener('click', (event) => this._onClick(event));
     this.root.addEventListener('submit', (event) => this._onSubmit(event));
     this._view().addEventListener('popstate', () => this._onPopState());
+    this._startFragments();
     return this;
   }
 
-  async go(url, { method = 'GET', body = null, push = true, replace = false, target = null, hash = '' } = {}) {
+  async go(url, { method = 'GET', body = null, push = true, replace = false, target = null, hash = '', occurrence = null, groups = null } = {}) {
     const view = this._view();
     let current = new URL(url, view.location.href);
     let hopMethod = method;
@@ -63,13 +68,19 @@ export class Browser {
         view.location.assign(current.href);
         return null;
       }
+      const headers = {};
+      if (hint) headers['X-Storeys-Target'] = hint;
+      if (occurrence?.occurrence) headers['X-Storeys-Occurrence'] = occurrence.occurrence;
+      if (occurrence?.source) headers['X-Storeys-Source'] = occurrence.source;
       const request = new HttpRequest({
         method: hopMethod,
         path: current.pathname,
         query: current.search,
         body: hopBody,
-        headers: hint ? { 'X-Storeys-Target': hint } : {},
+        headers,
       });
+      request.occurrence = occurrence;
+      request.groups = groups;
       const response = await this.handler.handle(request);
       if (response.unresolved && hopMethod === 'GET' && hops === 0 && !replace) {
         view.location.assign(current.href);
@@ -91,9 +102,12 @@ export class Browser {
         continue;
       }
       if (response.status !== 204) await this.swap(response, hint);
-      const committed = response.status < 300 ? fragment : '';
-      this._writeHistory(current, { push, replace, hash: committed });
-      if (committed && this._ownsHash(committed)) await this._renderHash(committed, { push: false });
+      const local = response.status === 204 && occurrence;
+      if (!local) {
+        const committed = response.status < 300 ? fragment : '';
+        this._writeHistory(current, { push, replace, hash: committed });
+        if (committed && this._ownsHash(committed)) await this._renderHash(committed, { push: false });
+      }
       return response;
     }
   }
@@ -102,16 +116,25 @@ export class Browser {
     const selector = response.target || targetHint || this.defaultTarget;
     const update = () => this._replace(response, selector);
     const doc = this._document();
-    if (typeof doc.startViewTransition !== 'function') {
+    // Fragment fill rewrites the swapped HTML immediately, so a view transition
+    // started here is skipped by the next navigation.
+    if (this.fragments || typeof doc.startViewTransition !== 'function') {
       update();
-      return;
+    } else {
+      await doc.startViewTransition(update).updateCallbackDone;
     }
-    await doc.startViewTransition(update).updateCallbackDone;
+    if (this.fragments) await this.fragments.refreshAll();
   }
 
   _onClick(event) {
     if (event.defaultPrevented || _isModifiedClick(event)) return;
     const origin = event.target?.closest ? event.target : event.target?.parentElement;
+    const cancel = origin?.closest?.('[data-cancel]');
+    if (cancel) {
+      event.preventDefault();
+      this._cancelDraft(cancel);
+      return;
+    }
     const link = origin?.closest?.('a[href]');
     if (!link || link.hasAttribute('download') || link.hasAttribute('data-server')) return;
     if (!_isSelfTarget(link.getAttribute('target'))) return;
@@ -127,7 +150,11 @@ export class Browser {
     if (!_isAppUrl(url, view.location.origin)) return;
     event.preventDefault();
     const hash = this._ownsHash(url.hash) ? url.hash : '';
-    this.go(`${url.pathname}${url.search}`, { target: link.getAttribute('data-target'), hash });
+    this.go(`${url.pathname}${url.search}`, {
+      target: link.getAttribute('data-target'),
+      hash,
+      occurrence: this.fragments?.occurrenceOf(link) || occurrenceFrom(link),
+    });
   }
 
   _onSubmit(event) {
@@ -146,13 +173,55 @@ export class Browser {
     event.preventDefault();
     const data = _formData(form, submitter);
     const target = form.getAttribute('data-target');
+    const occurrence = this.fragments?.occurrenceOf(form) || occurrenceFrom(form);
+    if (form.hasAttribute('data-dataset')) {
+      const groups = collectForm(form, submitter);
+      this.go(`${url.pathname}${url.search}`, {
+        method,
+        body: _formBody(data, enctype),
+        target,
+        occurrence,
+        groups,
+        push: false,
+        replace: true,
+      });
+      return;
+    }
     if (method === 'GET') {
       url.search = _queryParams(data).toString();
       url.hash = '';
-      this.go(`${url.pathname}${url.search}`, { target });
+      this.go(`${url.pathname}${url.search}`, { target, occurrence });
       return;
     }
-    this.go(`${url.pathname}${url.search}`, { method, body: _formBody(data, enctype), target });
+    this.go(`${url.pathname}${url.search}`, { method, body: _formBody(data, enctype), target, occurrence });
+  }
+
+  async _cancelDraft(button) {
+    const occurrence = this.fragments?.occurrenceOf(button) || occurrenceFrom(button);
+    const settings = this.handler.settings || {};
+    if (typeof settings.cancelDraft === 'function') {
+      await settings.cancelDraft(occurrence, this.handler.ctx);
+    }
+    if (occurrence?.node && this.fragments) await this.fragments.refresh(occurrence.node);
+  }
+
+  _startFragments() {
+    const settings = this.handler.settings || {};
+    if (!settings.client || !this.handler.engine || typeof this._document()?.querySelectorAll !== 'function') return;
+    const datasets = [];
+    for (const resource of settings.fragmentDatasets || []) {
+      datasets.push(settings.client.create_dataset(resource));
+    }
+    this.fragments = new Fragments({
+      root: this._document(),
+      engine: this.handler.engine,
+      datasets,
+      contextFor: (node) => settings.fragmentContext(node, this.handler.ctx),
+    }).start();
+    this.handler.ctx.fragments = this.fragments;
+    if (typeof settings.bindFragments === 'function') {
+      settings.bindFragments(this.fragments, this.handler.ctx);
+    }
   }
 
   _baseUrl() {
@@ -174,7 +243,10 @@ export class Browser {
     if (path === this._path) {
       if (hash === (this._hash || '')) return;
       if (hash && this._ownsHash(hash)) this._renderHash(hash, { push: false });
-      else this._hash = hash;
+      else {
+        this._clearHashTarget();
+        this._hash = hash;
+      }
       return;
     }
     this.go(path, { push: false, hash: this._ownsHash(hash) ? hash : '' });
@@ -183,6 +255,7 @@ export class Browser {
   async _renderHash(hash, { push = false } = {}) {
     const bare = String(hash || '').replace(/^#/, '');
     if (!bare) {
+      this._clearHashTarget();
       this._hash = '';
       return null;
     }
@@ -199,6 +272,7 @@ export class Browser {
     if (!response.target) {
       throw new Error('A hash fragment view must set target so it does not replace the page');
     }
+    this._hashTarget = response.target;
     if (response.status !== 204) await this.swap(response);
     if (push) {
       this._writeHistory(new URL(view.location.href), { push: true, replace: false, hash: `#${bare}` });
@@ -219,6 +293,13 @@ export class Browser {
     } catch {
       return false;
     }
+  }
+
+  _clearHashTarget() {
+    if (!this._hashTarget) return;
+    const node = this._document().querySelector(this._hashTarget);
+    if (node) node.replaceChildren();
+    this._hashTarget = null;
   }
 
   _writeHistory(url, { push, replace, hash = '' }) {
@@ -255,6 +336,16 @@ export function navigationFor(response, method, body) {
     return { follow: true, method, body, location };
   }
   return { follow: false, method, body, location: null };
+}
+
+function occurrenceFrom(node) {
+  const host = node?.closest?.('[data-occurrence]') || node?.closest?.('[data-source]');
+  if (!host) return null;
+  return {
+    occurrence: host.getAttribute('data-occurrence') || '',
+    source: host.getAttribute('data-source') || '',
+    node: host,
+  };
 }
 
 function _isModifiedClick(event) {

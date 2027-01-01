@@ -2,8 +2,8 @@
 // receipt, queue a memo, come back online, and see the memo reach the server.
 //
 //   node test/offline_check.mjs
-import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { launchChrome as startChrome } from './chrome.mjs';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
@@ -155,30 +155,10 @@ function readBody(req) {
   });
 }
 
-function launchChrome() {
-  chrome = spawn('google-chrome', [
-    '--headless=new',
-    '--no-sandbox',
-    '--disable-gpu',
-    '--disable-dev-shm-usage',
-    '--disable-extensions',
-    `--user-data-dir=${profile}`,
-    '--remote-debugging-port=0',
-    'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Chrome did not open a DevTools port')), 15000);
-    chrome.stderr.on('data', (buf) => {
-      const match = String(buf).match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
-      if (!match) return;
-      clearTimeout(timer);
-      resolve(match[1]);
-    });
-    chrome.on('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited before DevTools was ready (${code})`));
-    });
-  });
+async function launchChrome() {
+  const started = await startChrome(profile);
+  chrome = started.chrome;
+  return started.port;
 }
 
 async function runPage(devtoolsPort, pagePort) {

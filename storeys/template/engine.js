@@ -33,11 +33,21 @@ export class TemplateEngine {
     this.resolver = null;
     this.hashResolver = null;
     this.loader = loader || new AppDirsLoader({ apps, appRoot, readSource, compiled });
-    this.env = new nunjucks.Environment(new _NunjucksLoader(this.loader, { cache }), {
+    this._sources = new Map();
+    this.env = new nunjucks.Environment(new _NunjucksLoader(this.loader, { cache, sources: this._sources }), {
       autoescape,
       throwOnUndefined: false,
     });
     _installGlobals(this.env, this);
+  }
+
+  async preload(names) {
+    for (const name of names) {
+      if (this._sources.has(name) || this.loader.getCompiled?.(name)) continue;
+      const src = await this.loader.getSource(name);
+      if (typeof src === 'string') this._sources.set(name, src);
+    }
+    return this;
   }
 
   useResolver(resolver) {
@@ -65,9 +75,10 @@ export class TemplateEngine {
 class _NunjucksLoader {
   async = true;
 
-  constructor(loader, { cache = true } = {}) {
+  constructor(loader, { cache = true, sources = new Map() } = {}) {
     this.loader = loader;
     this.cacheTemplates = cache;
+    this.sources = sources;
   }
 
   getSource(name, callback) {
@@ -87,15 +98,26 @@ class _NunjucksLoader {
       });
       return;
     }
-    Promise.resolve()
-      .then(() => this.loader.getSource(name))
-      .then(
-        (src) => {
-          if (typeof src !== 'string') callback(new Error(`Template "${name}" not found`));
-          else callback(null, { src, path: name, noCache: !this.cacheTemplates });
-        },
-        (err) => callback(err),
-      );
+    if (this.sources.has(name)) {
+      callback(null, { src: this.sources.get(name), path: name, noCache: !this.cacheTemplates });
+      return;
+    }
+    const finish = (src) => {
+      if (typeof src !== 'string') callback(null, null);
+      else {
+        if (this.cacheTemplates) this.sources.set(name, src);
+        callback(null, { src, path: name, noCache: !this.cacheTemplates });
+      }
+    };
+    let pending;
+    try {
+      pending = this.loader.getSource(name);
+    } catch (err) {
+      callback(err);
+      return;
+    }
+    if (pending && typeof pending.then === 'function') pending.then(finish, (err) => callback(err));
+    else finish(pending);
   }
 }
 

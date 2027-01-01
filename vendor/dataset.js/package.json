@@ -1,0 +1,17 @@
+{
+  "name": "dataset.js",
+  "version": "0.2.0",
+  "description": "CRUD datasets with confirmed cache, subscriptions, and client batches.",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "BSD-2-Clause"
+}

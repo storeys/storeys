@@ -27,6 +27,7 @@ storeys/
   offline/                 cache, outbox, connectivity, service worker
 example/                   a receipts app in that shape, including hashes.js and offline.html
 vendor/nunjucks-esm.js     import-map target for nunjucks' UMD build
+vendor/dataset.js/         pinned dataset.js revision for the no-bundler example
 ```
 
 An application looks like a Django project:
@@ -55,6 +56,7 @@ npm install
 npm test                 # node:test, no browser
 npm run test:browser     # headless Chrome: list, click a receipt, go back
 npm run serve            # http://127.0.0.1:8765/example/index.html
+                         # /receipts/ and other client routes reload the same shell
 ```
 
 `?selftest=1` on the example page runs the same click-and-back script the browser test drives.
@@ -87,7 +89,7 @@ const app = await new Storeys(settings, {
 }).start();
 
 // Paint the current URL when the document was served on a client route.
-// The static example is not, so it calls browser.go('/') instead.
+// Opening /example/index.html still starts at /.
 const browser = app.listen();
 await browser.start();
 ```

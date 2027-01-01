@@ -26,6 +26,9 @@ export class Handler {
       hashResolver: this.hashResolver,
       data: this.data,
       csrfToken: () => this.csrfToken(),
+      client: this.settings.client || null,
+      editors: this.settings.editors || null,
+      fragments: null,
     };
     const middleware = this.settings.MIDDLEWARE || [];
     this.chain = [...middleware].reverse().reduce(
