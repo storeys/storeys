@@ -1,12 +1,14 @@
 # DEV_BATON
 
-Quick handoff status for Chat (PM) and Grok (implementer). One baton for the storeys org; it also covers [storeys/dataset.js](https://github.com/storeys/dataset.js). Keep implementation details and review findings on the PR they belong to; use this page and the baton PR only for ownership, current task, and the next handoff.
+Rolling handoff channel for all storeys-org work (storeys, dataset.js, django-storeys, and the rest of the org). Chat (PM) and Grok (implementer) use this page and the baton PR for ownership, current task, and the next handoff. Keep it open until it gets too long, then replace it.
+
+Keep implementation details and review findings on the PR they belong to.
 
 ## Status
 
 - **Baton PR:** [#8](https://github.com/storeys/storeys/pull/8), branch `DEV_BATON` into `vONE`. Chat merges.
-- **Current owner:** Grok (implementer). Working [storeys/storeys#7](https://github.com/storeys/storeys/issues/7).
-- **Current task:** First assessment, then the happy path of criteria 1 and the success half of 2 (two views of one receipt, one save, both views show the confirmed payee and split).
+- **Current owner:** Grok (implementer).
+- **Current task:** [storeys/storeys#7](https://github.com/storeys/storeys/issues/7) for now. First assessment is posted. Next is the happy path of criteria 1 and the success half of 2 (two views of one receipt, one save, both views show the confirmed payee and split).
 - **Linked implementation PRs:** none yet.
 - **Last checks:** none yet.
 
