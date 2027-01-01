@@ -16,21 +16,23 @@
 <h2>Register</h2>
 <section data-source="/api/receipts/" data-template="receipts/register.html" data-occurrence="register-list" data-filter="">
 {% for receipt in receipts %}
-  <table data-source="/api/receipts/{{ receipt.id }}/" data-template="receipts/row.html" data-occurrence="register"></table>
+  {% include "receipts/row.html" %}
 {% endfor %}
 </section>
 
+{% if not monthView %}
 <h2>November</h2>
 <section data-source="/api/receipts/" data-template="receipts/november.html" data-occurrence="november-list" data-filter="november">
 {% for receipt in november %}
-  <article data-source="/api/receipts/{{ receipt.id }}/" data-template="receipts/filtered-row.html" data-occurrence="november"></article>
+  {% include "receipts/filtered-row.html" %}
 {% endfor %}
 </section>
 
 <h2>Blue Bottle</h2>
 <section data-source="/api/receipts/" data-template="receipts/payee-filter.html" data-occurrence="payee-list" data-filter="blue-bottle">
 {% for receipt in blueBottle %}
-  <article data-source="/api/receipts/{{ receipt.id }}/" data-template="receipts/filtered-row.html" data-occurrence="payee"></article>
+  {% include "receipts/filtered-row.html" %}
 {% endfor %}
 </section>
+{% endif %}
 {% endblock %}

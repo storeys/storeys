@@ -14,8 +14,9 @@ class ReceiptList extends TemplateView {
     const shown = year ? receipts.filter((row) => row.month === `${year}-${month}`) : receipts;
     return {
       receipts: shown,
-      november: receipts.filter((row) => row.month === '2026-11'),
-      blueBottle: receipts.filter((row) => row.payee === 'Blue Bottle'),
+      monthView: Boolean(year),
+      november: withOccurrence(receipts.filter((row) => row.month === '2026-11'), 'november'),
+      blueBottle: withOccurrence(receipts.filter((row) => row.payee === 'Blue Bottle'), 'payee'),
     };
   }
 }
@@ -136,7 +137,8 @@ export async function fragmentContext(node, ctx) {
         ? rows.filter((row) => row.payee === 'Blue Bottle')
         : rows;
     const total = shown.reduce((sum, row) => sum + Number(row.amount || 0), 0).toFixed(2);
-    return { receipts: shown, occurrence, filter, total };
+    const rowOccurrence = filter === 'november' ? 'november' : filter === 'blue-bottle' ? 'payee' : 'register';
+    return { receipts: withOccurrence(shown, rowOccurrence), occurrence, filter, total };
   }
   const receipt = receipts.peek(pk) || await receipts.read(pk);
   const receiptLines = lines.cached().filter((line) => line.receipt === receipt.id);
@@ -241,6 +243,10 @@ function occurrenceOf(request) {
   const source = request.headers.get('X-Storeys-Source') || '';
   if (!occurrence && !source) return null;
   return { occurrence, source, node: null };
+}
+
+function withOccurrence(rows, occurrence) {
+  return rows.map((row) => ({ ...row, occurrence }));
 }
 
 function draftFrom(receipt, lines) {

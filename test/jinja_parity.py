@@ -109,8 +109,9 @@ def main():
         "/": ("app/index.html", {}),
         "/receipts/": ("receipts/list.html", {
             "receipts": RECEIPTS,
-            "november": [RECEIPTS[0]],
-            "blueBottle": [RECEIPTS[0]],
+            "monthView": False,
+            "november": [{**RECEIPTS[0], "occurrence": "november"}],
+            "blueBottle": [{**RECEIPTS[0], "occurrence": "payee"}],
         }),
         "/receipts/1/": ("receipts/detail.html", {"receipt": RECEIPTS[0]}),
     }

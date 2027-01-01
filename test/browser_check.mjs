@@ -2,9 +2,10 @@
 // server, so it does not need `npm run serve`.
 //
 //   node test/browser_check.mjs
-import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { launchChrome as startChrome } from './chrome.mjs';
+import { fileFor } from '../example/static.js';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +36,8 @@ try {
     && text.includes('hash #note/1/ note=Note for Coffee')
     && text.includes('back-note /receipts/1/ note=')
     && text.includes('forward #note/1/ note=Note for Coffee')
-    && text.includes('back /receipts/ items=2');
+    && text.includes('back /receipts/ items=2')
+    && text.includes('reload /receipts/ Blue Bottle');
   process.exitCode = ok ? 0 : 1;
 } catch (err) {
   console.error(err);
@@ -62,8 +64,14 @@ function serve(directory) {
       res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' });
       res.end(body);
     } catch {
-      res.writeHead(404);
-      res.end('not found');
+      const fallback = fileFor(new URL(req.url, 'http://127.0.0.1').pathname, directory);
+      if (!fallback) {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(readFileSync(fallback));
     }
   });
   return new Promise((resolve) => {
@@ -71,30 +79,10 @@ function serve(directory) {
   });
 }
 
-function launchChrome() {
-  chrome = spawn('google-chrome', [
-    '--headless=new',
-    '--no-sandbox',
-    '--disable-gpu',
-    '--disable-dev-shm-usage',
-    '--disable-extensions',
-    `--user-data-dir=${profile}`,
-    '--remote-debugging-port=0',
-    'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Chrome did not open a DevTools port')), 15000);
-    chrome.stderr.on('data', (buf) => {
-      const match = String(buf).match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
-      if (!match) return;
-      clearTimeout(timer);
-      resolve(match[1]);
-    });
-    chrome.on('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited before DevTools was ready (${code})`));
-    });
-  });
+async function launchChrome() {
+  const started = await startChrome(profile);
+  chrome = started.chrome;
+  return started.port;
 }
 
 async function runPage(devtoolsPort, pagePort) {
@@ -134,6 +122,21 @@ async function runPage(devtoolsPort, pagePort) {
     });
     text = result?.result?.value || '';
   }
+  await send('Page.navigate', { url: `http://127.0.0.1:${pagePort}/receipts/` });
+  let reloaded = '';
+  for (let i = 0; i < 40 && !reloaded.includes('Blue Bottle'); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const result = await send('Runtime.evaluate', {
+      expression: `({
+        path: location.pathname,
+        payee: document.querySelector('[data-occurrence="register"] .payee')?.textContent || '',
+      })`,
+      returnByValue: true,
+    });
+    const value = result?.result?.value || {};
+    reloaded = `${value.path || ''} ${value.payee || ''}`;
+  }
+  text += `\nreload ${reloaded}`;
   if (logs.length) console.log(logs.join('\n'));
   ws.close();
   return text;

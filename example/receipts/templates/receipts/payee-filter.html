@@ -1,6 +1,6 @@
 <section data-source="/api/receipts/" data-template="receipts/payee-filter.html" data-occurrence="payee-list" data-filter="blue-bottle">
 {% for receipt in receipts %}
-  <article data-source="/api/receipts/{{ receipt.id }}/" data-template="receipts/filtered-row.html" data-occurrence="payee"></article>
+  {% include "receipts/filtered-row.html" %}
 {% endfor %}
 <p class="total">Total {{ total }}</p>
 </section>

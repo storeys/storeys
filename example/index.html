@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <title>storeys</title>
-  <script src="../node_modules/nunjucks/browser/nunjucks.min.js"></script>
+  <script src="/node_modules/nunjucks/browser/nunjucks.min.js"></script>
   <script type="importmap">
     {
       "imports": {
-        "nunjucks": "../vendor/nunjucks-esm.js"
+        "nunjucks": "/vendor/nunjucks-esm.js"
       }
     }
   </script>
@@ -20,8 +20,8 @@
   <main id="main">loading…</main>
   <pre id="selftest" hidden></pre>
   <script type="module">
-    import { Storeys } from '../storeys/index.js';
-    import settings, { transport } from './settings.js';
+    import { Storeys } from '/storeys/index.js';
+    import settings, { transport } from '/example/settings.js';
     window.__receiptsTransport = transport;
     if (new URLSearchParams(location.search).has('reject')) {
       transport.setReject((op) => (
@@ -45,7 +45,7 @@
     const app = await new Storeys(
       { ...settings, fetchUser: async () => ({ isAuthenticated: true }) },
       {
-        appRoot: new URL('./', import.meta.url).pathname,
+        appRoot: '/example/',
         readSource: async (path) => {
           const res = await fetch(path);
           if (!res.ok) throw new Error(`${res.status} ${path}`);
@@ -53,6 +53,18 @@
         },
       },
     ).start();
+    await app.engine.preload([
+      'app/base.html',
+      'app/index.html',
+      'receipts/list.html',
+      'receipts/register.html',
+      'receipts/november.html',
+      'receipts/payee-filter.html',
+      'receipts/row.html',
+      'receipts/filtered-row.html',
+      'receipts/detail.html',
+      'receipts/note.html',
+    ]);
 
     const browser = app.listen();
     document.addEventListener('input', (event) => {
@@ -72,8 +84,10 @@
       } catch (err) {
         report(`FAIL ${err.message}`);
       }
-    } else {
+    } else if (location.pathname === '/example/index.html' || location.pathname === '/example/' || location.pathname === '/example') {
       await browser.go('/', { push: false, replace: false });
+    } else {
+      await browser.start();
     }
 
     async function runSelfTest(browser) {

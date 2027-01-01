@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { path } from '../storeys/conf/urls.js';
@@ -14,7 +14,7 @@ function engineFor(root = import.meta.url) {
     apps: settings.INSTALLED_APPS,
     appRoot: new URL('../example/', root).pathname,
     staticUrl: settings.STATIC_URL,
-    readSource: (file) => readFile(file, 'utf8'),
+    readSource: (file) => readFileSync(file, 'utf8'),
     csrfToken: () => 'tok123',
   });
 }
@@ -102,7 +102,7 @@ test('middleware runs outermost first', async () => {
 test('Storeys wires settings, templates, and reverse', async () => {
   const app = await new Storeys(settings, {
     appRoot: new URL('../example/', import.meta.url).pathname,
-    readSource: (file) => readFile(file, 'utf8'),
+    readSource: (file) => readFileSync(file, 'utf8'),
     csrfToken: () => 'tok123',
   }).start();
   const response = await app.handle(new HttpRequest({ path: '/' }));
